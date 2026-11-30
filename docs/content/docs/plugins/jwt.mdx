@@ -224,6 +224,8 @@ const token = 'your.jwt.token' // 这是你从 /api/auth/token 端点获取的�
 const payload = await validateToken(token)
 ```
 
+<span id="oauth-provider-mode" />
+
 ### OAuth 提供者模式
 
 使用 [OAuth Provider](/docs/plugins/oauth-provider) 或 [MCP](/docs/plugins/mcp) 插件时，请同时禁用 JWT 插件向浏览器提供会话 JWT 的两种方式：`/token` 端点和 `set-auth-jwt` 请求头。OAuth 客户端从 `/oauth2/token` 获取令牌，并从 `/oauth2/userinfo` 获取声明，因此不需要这两种方式。
@@ -243,6 +245,8 @@ betterAuth({
   })]
 })
 ```
+
+在 1.7 中，提供者自身的端点通过 `azp` 声明识别 JWT 访问令牌，未检查 `typ` 头。令牌核查、UserInfo 和 [MCP](/docs/plugins/mcp) 插件的 `requireMcpAuth` 会检查签名、`azp` 和受支持的 `aud`。UserInfo 还要求 `openid` 作用域和指向现有用户的 `sub`。为避免应用签发的 JWT 被当作 OAuth 访问令牌，请勿通过 `auth.api.signJWT` 签名含有 `azp` 的载荷，并从根据不受信任的输入构建的载荷中移除 `azp`。1.8 已修复这一问题：令牌核查和 UserInfo 要求 `typ: "at+jwt"`，未设置 `jwksUrl` 的 `requireMcpAuth` 也有此要求。设置 `jwksUrl` 后，`requireMcpAuth` 仍会在本地验证令牌，且只要求 `azp`。
 
 ### 远程 JWKS 地址
 
@@ -324,6 +328,7 @@ if (data) {
 * 如果使用 `sign` 函数，`remoteUrl` 必须已定义。这将存储所有活动密钥，而不仅仅是当前密钥。
 * 如果使用本地化方法，请确保服务器在轮换时使用的是最新的私钥。根据部署情况，可能需要重启服务器。
 * 使用远程方法时，请验证载荷在传输过程中未更改。如果可用，请使用完整性验证（如 CRC32 或 SHA256 检查）。
+* 将可选参数 `header` 应用到签名头。OAuth 提供者为访问令牌传入 `typ: "at+jwt"`，按 [RFC 9068 §4](https://datatracker.ietf.org/doc/html/rfc9068#section-4) 检查 `typ` 的资源服务器会拒绝缺少该头的访问令牌。1.8 中，提供者自身的端点也会拒绝这类令牌，未设置 `jwksUrl` 的 `requireMcpAuth` 同样会拒绝。
 
 #### 本地签名示例
 
@@ -336,13 +341,14 @@ jwt({
     },
   },
   jwt: {
-    sign: async (jwtPayload: JWTPayload) => {
+    sign: async (jwtPayload: JWTPayload, header) => {
       // 伪代码示例
       return await new SignJWT(jwtPayload)
         .setProtectedHeader({
           alg: "EdDSA",
           kid: process.env.currentKid,
           typ: "JWT",
+          ...header, // carries typ: "at+jwt" for OAuth access tokens
         })
         .sign(process.env.clientPrivateKey);
     },
@@ -363,9 +369,10 @@ jwt({
     },
   },
   jwt: {
-    sign: async (jwtPayload: JWTPayload) => {
+    sign: async (jwtPayload: JWTPayload, header) => {
       // 伪代码示例
-      const headers = JSON.stringify({ kid: '123', alg: 'ES256', typ: 'JWT' })
+      // `header` carries typ: "at+jwt" for OAuth access tokens
+      const headers = JSON.stringify({ kid: '123', alg: 'ES256', typ: 'JWT', ...header })
       const payload = JSON.stringify(jwtPayload)
       const encodedHeaders = Buffer.from(headers).toString('base64url')
       const encodedPayload = Buffer.from(payload).toString('base64url')

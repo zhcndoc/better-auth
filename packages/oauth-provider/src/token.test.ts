@@ -1,4 +1,6 @@
 import type { GenericEndpointContext } from "@better-auth/core";
+import { getAuthTables } from "@better-auth/core/db";
+import type { DBAdapter, Where } from "@better-auth/core/db/adapter";
 import { clientCredentialsTokenRequest } from "@better-auth/core/oauth2";
 import { memoryAdapter } from "@better-auth/memory-adapter";
 import { createAuthEndpoint } from "better-auth/api";
@@ -1024,13 +1026,17 @@ describe("oauth token - refresh_token", async () => {
 	}
 
 	/** Initial authorization */
-	async function authorizeForRefreshToken(scopes: string[]) {
+	async function authorizeForRefreshToken(
+		scopes: string[],
+		authorizeHeaders?: Headers,
+	) {
 		const { url: authUrl, codeVerifier } = await createAuthUrl({
 			scopes,
 		});
 
 		let callbackRedirectUrl = "";
 		await client.$fetch(authUrl.toString(), {
+			headers: authorizeHeaders ?? headers,
 			onError(context) {
 				callbackRedirectUrl = context.response.headers.get("Location") || "";
 			},
@@ -1157,7 +1163,9 @@ describe("oauth token - refresh_token", async () => {
 			expect((response.error as { error?: string })?.error).toBe(
 				"invalid_client",
 			);
-			expect(responseHeaders?.get("WWW-Authenticate")).toBe("Basic");
+			expect(responseHeaders?.get("WWW-Authenticate")).toBe(
+				'Basic realm="oauth"',
+			);
 		});
 	});
 
@@ -1902,6 +1910,348 @@ describe("oauth token - refresh_token", async () => {
 			}
 		});
 	});
+
+	/**
+	 * @see https://github.com/better-auth/better-auth/issues/11132
+	 * @see https://github.com/better-auth/better-auth/issues/12222
+	 */
+	describe("refresh after the issuing session ended", () => {
+		async function refresh(
+			refreshToken: string,
+			params?: { scope?: string; opaque?: boolean },
+		) {
+			const { body, headers: tokenHeaders } = await refreshAccessTokenRequest({
+				refreshToken,
+				options: {
+					clientId: oauthClient!.client_id,
+					clientSecret: oauthClient!.client_secret!,
+					redirectURI: redirectUri,
+				},
+				extraParams: params?.scope ? { scope: params.scope } : undefined,
+				resource: params?.opaque ? undefined : validResource,
+			});
+			return client.$fetch<OAuthTokenResponse>("/oauth2/token", {
+				method: "POST",
+				body,
+				headers: tokenHeaders,
+			});
+		}
+
+		async function introspectAccessToken(token: string) {
+			return client.oauth2.introspect(
+				{
+					client_id: oauthClient!.client_id,
+					client_secret: oauthClient!.client_secret,
+					token,
+					token_type_hint: "access_token",
+				},
+				{ headers: { "content-type": "application/x-www-form-urlencoded" } },
+			);
+		}
+
+		function fetchUserinfo(accessToken: string) {
+			return client.$fetch<Record<string, unknown>>("/oauth2/userinfo", {
+				headers: { Authorization: `Bearer ${accessToken}` },
+			});
+		}
+
+		/** Each test gets its own session so ending it leaves the others alone. */
+		async function signInAndAuthorize() {
+			const { headers: sessionHeaders } = await signInWithTestUser();
+			const session = await authorizationServer.api.getSession({
+				headers: sessionHeaders,
+			});
+			const tokens = await authorizeForRefreshToken(
+				["openid", "profile", "offline_access"],
+				sessionHeaders,
+			);
+			return {
+				headers: sessionHeaders,
+				sessionId: session!.session.id,
+				tokens: tokens!,
+			};
+		}
+
+		async function expireSession(sessionId: string) {
+			const context = await authorizationServer.$context;
+			await context.adapter.update({
+				model: "session",
+				where: [{ field: "id", value: sessionId }],
+				update: { expiresAt: new Date(Date.now() - 60_000) },
+			});
+		}
+
+		it("keeps the sid while the session is live", async () => {
+			const { sessionId, tokens } = await signInAndAuthorize();
+
+			const refreshed = await refresh(tokens.refresh_token!);
+			expect(refreshed.error).toBeNull();
+			const accessToken = refreshed.data!.access_token!;
+			expect(decodeJwt(accessToken).sid).toBe(sessionId);
+
+			const introspection = await introspectAccessToken(accessToken);
+			expect(introspection.data).toMatchObject({
+				active: true,
+				sid: sessionId,
+			});
+		});
+
+		it("omits the sid when the session expired but still exists", async () => {
+			const { sessionId, tokens } = await signInAndAuthorize();
+			await expireSession(sessionId);
+
+			const refreshed = await refresh(tokens.refresh_token!);
+			expect(refreshed.error).toBeNull();
+			const accessToken = refreshed.data!.access_token!;
+			expect(decodeJwt(accessToken).sid).toBeUndefined();
+
+			const introspection = await introspectAccessToken(accessToken);
+			expect(introspection.data).toMatchObject({ active: true });
+			expect(introspection.data?.sid).toBeUndefined();
+
+			const userinfo = await fetchUserinfo(accessToken);
+			expect(userinfo.error).toBeNull();
+			expect(userinfo.data?.sub).toBeDefined();
+		});
+
+		it("omits the sid when the session was deleted", async () => {
+			const { sessionId, tokens } = await signInAndAuthorize();
+			const context = await authorizationServer.$context;
+			await context.adapter.delete({
+				model: "session",
+				where: [{ field: "id", value: sessionId }],
+			});
+
+			const refreshed = await refresh(tokens.refresh_token!);
+			expect(refreshed.error).toBeNull();
+			const accessToken = refreshed.data!.access_token!;
+			expect(decodeJwt(accessToken).sid).toBeUndefined();
+
+			const introspection = await introspectAccessToken(accessToken);
+			expect(introspection.data).toMatchObject({ active: true });
+			expect(introspection.data?.sid).toBeUndefined();
+		});
+
+		it("omits the sid when deleting the session cleared the refresh token's link", async () => {
+			const { sessionId, tokens } = await signInAndAuthorize();
+			// A database that enforces the foreign key sets sessionId to null when
+			// the session row is deleted.
+			const context = await authorizationServer.$context;
+			await context.adapter.updateMany({
+				model: "oauthRefreshToken",
+				where: [{ field: "sessionId", value: sessionId }],
+				update: { sessionId: null },
+			});
+			await context.adapter.delete({
+				model: "session",
+				where: [{ field: "id", value: sessionId }],
+			});
+
+			const refreshed = await refresh(tokens.refresh_token!);
+			expect(refreshed.error).toBeNull();
+			const accessToken = refreshed.data!.access_token!;
+			expect(decodeJwt(accessToken).sid).toBeUndefined();
+
+			const introspection = await introspectAccessToken(accessToken);
+			expect(introspection.data).toMatchObject({ active: true });
+			expect(introspection.data?.sid).toBeUndefined();
+		});
+
+		/**
+		 * @see https://openid.net/specs/openid-connect-backchannel-1_0.html#BCActions
+		 */
+		describe("refresh token without offline_access", () => {
+			/**
+			 * Narrowing the scope on a refresh persists the narrowed scope on the
+			 * rotated token, which leaves a session-bound refresh token without
+			 * offline_access.
+			 */
+			async function narrow(refreshToken: string) {
+				const narrowed = await refresh(refreshToken, {
+					scope: "openid profile",
+				});
+				expect(narrowed.error).toBeNull();
+				return narrowed.data!.refresh_token!;
+			}
+
+			function introspectRefreshToken(token: string) {
+				return client.oauth2.introspect(
+					{
+						client_id: oauthClient!.client_id,
+						client_secret: oauthClient!.client_secret,
+						token,
+						token_type_hint: "refresh_token",
+					},
+					{
+						headers: { "content-type": "application/x-www-form-urlencoded" },
+					},
+				);
+			}
+
+			/** Pauses the next session lookup until `release` is called. */
+			async function holdNextSessionLookup() {
+				const context = await authorizationServer.$context;
+				const findOne = context.adapter.findOne.bind(context.adapter);
+				const reached = Promise.withResolvers<void>();
+				const released = Promise.withResolvers<void>();
+				const spy = vi.spyOn(context.adapter, "findOne");
+				spy.mockImplementation(async (...args) => {
+					if (args[0].model === "session") {
+						spy.mockRestore();
+						reached.resolve();
+						await released.promise;
+					}
+					return findOne(...args);
+				});
+				return {
+					reached: reached.promise,
+					release: released.resolve,
+					restore: () => {
+						spy.mockRestore();
+						released.resolve();
+					},
+				};
+			}
+
+			it("rejects the refresh once its session expired", async () => {
+				const { sessionId, tokens } = await signInAndAuthorize();
+				const narrowedRefreshToken = await narrow(tokens.refresh_token!);
+				await expireSession(sessionId);
+
+				const refreshed = await refresh(narrowedRefreshToken, {
+					opaque: true,
+				});
+				expect(refreshed.error).toMatchObject({ error: "invalid_grant" });
+
+				const introspection =
+					await introspectRefreshToken(narrowedRefreshToken);
+				expect(introspection.data).toMatchObject({ active: false });
+			});
+
+			it("rejects the refresh once deleting its session cleared the link", async () => {
+				const { sessionId, tokens } = await signInAndAuthorize();
+				const narrowedRefreshToken = await narrow(tokens.refresh_token!);
+				// A database that enforces the foreign key sets sessionId to null
+				// when the session row is deleted.
+				const context = await authorizationServer.$context;
+				await context.adapter.updateMany({
+					model: "oauthRefreshToken",
+					where: [{ field: "sessionId", value: sessionId }],
+					update: { sessionId: null },
+				});
+				await context.adapter.delete({
+					model: "session",
+					where: [{ field: "id", value: sessionId }],
+				});
+
+				const refreshed = await refresh(narrowedRefreshToken, {
+					opaque: true,
+				});
+				expect(refreshed.error).toMatchObject({ error: "invalid_grant" });
+
+				const introspection =
+					await introspectRefreshToken(narrowedRefreshToken);
+				expect(introspection.data).toMatchObject({ active: false });
+			});
+
+			it("rejects a refresh that read the token before sign-out ended the session", async () => {
+				const { headers, tokens } = await signInAndAuthorize();
+				const narrowedRefreshToken = await narrow(tokens.refresh_token!);
+
+				const lookup = await holdNextSessionLookup();
+				try {
+					const refreshing = refresh(narrowedRefreshToken);
+					// A refresh that fails before the lookup must not hang the test.
+					await Promise.race([lookup.reached, refreshing]);
+					await authorizationServer.api.signOut({ headers });
+					lookup.release();
+
+					const refreshed = await refreshing;
+					expect(refreshed.error).toMatchObject({ error: "invalid_grant" });
+				} finally {
+					lookup.restore();
+				}
+			});
+
+			it("keeps the client's offline grants after it presents the token following sign-out", async () => {
+				const offline = await signInAndAuthorize();
+				const signedOut = await signInAndAuthorize();
+				const narrowedRefreshToken = await narrow(
+					signedOut.tokens.refresh_token!,
+				);
+				await authorizationServer.api.signOut({ headers: signedOut.headers });
+
+				const refreshed = await refresh(narrowedRefreshToken);
+				expect(refreshed.error).toMatchObject({
+					error: "invalid_grant",
+					error_description: "invalid refresh token",
+				});
+
+				const offlineRefresh = await refresh(offline.tokens.refresh_token!);
+				expect(offlineRefresh.error).toBeNull();
+			});
+
+			it("keeps the client's offline grants when a revoked token is presented after its session expired", async () => {
+				const offline = await signInAndAuthorize();
+				const signedOut = await signInAndAuthorize();
+				const narrowedRefreshToken = await narrow(
+					signedOut.tokens.refresh_token!,
+				);
+				// The session expires in place, so the row keeps its sessionId.
+				const context = await authorizationServer.$context;
+				await context.adapter.updateMany({
+					model: "oauthRefreshToken",
+					where: [{ field: "sessionId", value: signedOut.sessionId }],
+					update: { revoked: new Date() },
+				});
+				await expireSession(signedOut.sessionId);
+
+				const refreshed = await refresh(narrowedRefreshToken);
+				expect(refreshed.error).toMatchObject({ error: "invalid_grant" });
+
+				const offlineRefresh = await refresh(offline.tokens.refresh_token!);
+				expect(offlineRefresh.error).toBeNull();
+			});
+
+			it("refuses to narrow away offline_access once the session ended, keeping the presented token", async () => {
+				const { sessionId, tokens } = await signInAndAuthorize();
+				await expireSession(sessionId);
+
+				const narrowed = await refresh(tokens.refresh_token!, {
+					scope: "openid profile",
+				});
+				expect(narrowed.error).toMatchObject({ error: "invalid_grant" });
+
+				const refreshed = await refresh(tokens.refresh_token!);
+				expect(refreshed.error).toBeNull();
+				expect(refreshed.data?.scope).toContain("offline_access");
+			});
+
+			it("refuses a refresh whose resource policy drops offline_access once the session ended, keeping the presented token", async () => {
+				const { sessionId, tokens } = await signInAndAuthorize();
+				await expireSession(sessionId);
+				const context = await authorizationServer.$context;
+				const setAllowedScopes = (allowedScopes: string[] | null) =>
+					context.adapter.update({
+						model: "oauthResource",
+						where: [{ field: "identifier", value: validResource }],
+						update: { allowedScopes },
+					});
+
+				await setAllowedScopes(["openid", "profile"]);
+				try {
+					const filtered = await refresh(tokens.refresh_token!);
+					expect(filtered.error).toMatchObject({ error: "invalid_grant" });
+				} finally {
+					await setAllowedScopes(null);
+				}
+
+				const refreshed = await refresh(tokens.refresh_token!);
+				expect(refreshed.error).toBeNull();
+				expect(refreshed.data?.scope).toContain("offline_access");
+			});
+		});
+	});
 });
 
 describe("oauth token - refresh_token reuse interval", async () => {
@@ -2637,7 +2987,9 @@ describe("oauth token - client_credentials", async () => {
 		expect((response.error as { error?: string })?.error).toBe(
 			"invalid_client",
 		);
-		expect(responseHeaders?.get("WWW-Authenticate")).toBe("Basic");
+		expect(responseHeaders?.get("WWW-Authenticate")).toBe(
+			'Basic realm="oauth"',
+		);
 	});
 
 	it("challenges client_secret_basic authentication without a secret", async () => {
@@ -2665,7 +3017,9 @@ describe("oauth token - client_credentials", async () => {
 		expect((response.error as { error?: string })?.error).toBe(
 			"invalid_client",
 		);
-		expect(responseHeaders?.get("WWW-Authenticate")).toBe("Basic");
+		expect(responseHeaders?.get("WWW-Authenticate")).toBe(
+			'Basic realm="oauth"',
+		);
 	});
 
 	it("challenges an unknown client_secret_basic client", async () => {
@@ -2689,7 +3043,9 @@ describe("oauth token - client_credentials", async () => {
 		expect((response.error as { error?: string })?.error).toBe(
 			"invalid_client",
 		);
-		expect(responseHeaders?.get("WWW-Authenticate")).toBe("Basic");
+		expect(responseHeaders?.get("WWW-Authenticate")).toBe(
+			'Basic realm="oauth"',
+		);
 	});
 
 	it("should match created client scopes", async ({ expect }) => {
@@ -3468,7 +3824,7 @@ describe("oauth token - config", async () => {
 			error: "invalid_client",
 		});
 		expect(basic.status).toBe(401);
-		expect(basic.headers.get("WWW-Authenticate")).toBe("Basic");
+		expect(basic.headers.get("WWW-Authenticate")).toBe('Basic realm="oauth"');
 		await expect(post.json()).resolves.toMatchObject({
 			error: "invalid_client",
 		});
@@ -6240,4 +6596,97 @@ describe("DPoP with secondary storage and no database-backed verification", asyn
 			error: "invalid_dpop_proof",
 		});
 	});
+});
+
+/**
+ * @see https://github.com/better-auth/better-auth/issues/12675
+ * @see https://www.postgresql.org/docs/current/datatype-character.html
+ */
+describe("oauth client IDs outside RFC 6749 VSCHAR", async () => {
+	const database: Record<string, Record<string, unknown>[]> = {};
+	const createMemoryAdapter = memoryAdapter(database);
+	const hasNul = (value: unknown): boolean =>
+		Array.isArray(value)
+			? value.some(hasNul)
+			: typeof value === "string" && value.includes("\0");
+	const clientLookups: unknown[] = [];
+	const { client } = await getTestInstance({
+		database: (options) => {
+			for (const model of Object.keys(getAuthTables(options))) {
+				database[model] ??= [];
+			}
+			const adapter = createMemoryAdapter(options);
+			const rejectNul = (where?: Where[]) => {
+				if (where?.some((clause) => hasNul(clause.value))) {
+					throw new Error('invalid byte sequence for encoding "UTF8": 0x00');
+				}
+			};
+			return {
+				...adapter,
+				findOne: (async (args) => {
+					if (args.model === "oauthClient") {
+						clientLookups.push(...args.where.map((clause) => clause.value));
+					}
+					rejectNul(args.where);
+					return adapter.findOne(args);
+				}) as DBAdapter["findOne"],
+				findMany: (async (args) => {
+					rejectNul(args.where);
+					return adapter.findMany(args);
+				}) as DBAdapter["findMany"],
+			};
+		},
+		plugins: [
+			jwt(),
+			oauthProvider({ loginPage: "/login", consentPage: "/consent" }),
+		],
+	});
+
+	const send = async (
+		path: string,
+		clientId: string,
+		basic: boolean,
+	): Promise<unknown> => {
+		const body = new URLSearchParams({
+			grant_type: "client_credentials",
+			token: "token",
+		});
+		const headers = new Headers({
+			"content-type": "application/x-www-form-urlencoded",
+		});
+		if (basic) {
+			headers.set(
+				"authorization",
+				`Basic ${Buffer.from(`${clientId}:secret`).toString("base64")}`,
+			);
+		} else {
+			body.set("client_id", clientId);
+			body.set("client_secret", "secret");
+		}
+		const response = await client.$fetch(path, {
+			method: "POST",
+			body,
+			headers,
+		});
+		return response.error;
+	};
+
+	it.each([
+		["/oauth2/token", false],
+		["/oauth2/token", true],
+		["/oauth2/revoke", false],
+		["/oauth2/introspect", false],
+	])(
+		"answers %s (Basic: %s) as for any unknown client",
+		async (path, basic) => {
+			const unknown = await send(path, "ab", basic);
+			expect(unknown).toMatchObject({ error: "invalid_client" });
+			expect(clientLookups).toContain("ab");
+
+			for (const clientId of ["a\0b", "a\tb", "a\u00e9b"]) {
+				expect(await send(path, clientId, basic)).toEqual(unknown);
+				expect(clientLookups).not.toContain(clientId);
+			}
+		},
+	);
 });

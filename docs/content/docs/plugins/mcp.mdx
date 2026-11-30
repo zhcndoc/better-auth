@@ -232,7 +232,7 @@ export { POST };
 
 `requireMcpAuth` 会读取 `Authorization` 标头，针对授权服务器的 JSON Web Key Set（JWKS）验证访问令牌，并检查签名、issuer、受众和过期时间。当访问令牌绑定了 DPoP 时，它还会强制执行 [RFC 9449](https://datatracker.ietf.org/doc/html/rfc9449) Demonstrating Proof of Possession（DPoP）。未经身份验证的请求会收到带有 RFC 9728 `WWW-Authenticate` 标头的 JSON-RPC `401`，因此 MCP 客户端可以开始授权流程。缺少必要 scope 的令牌会收到带有 [RFC 6750](https://datatracker.ietf.org/doc/html/rfc6750#section-3.1) `insufficient_scope` 质询的 `403`，MCP 客户端会使用该质询提升授权级别。若客户端使用 `DPoP` scheme 发送令牌，则会收到 `DPoP` 质询（[RFC 9449 §7.1](https://datatracker.ietf.org/doc/html/rfc9449#section-7.1)）。质询会在 `scope` 中列出缺失的 scope，在 `algs` 中列出可接受的证明算法，并且不包含 `resource_metadata`。
 
-包装器会将经过验证的访问令牌声明作为第二个回调参数传递，而不是作为数据库记录传递。示例将身份验证保留在路由边界；如果工具需要令牌上下文，请将这些声明转换为 SDK 的 `AuthInfo`，并通过 `mcpServerHandler.fetch(request, { authInfo })` 传递。`requireMcpAuth` 永远不会暴露刷新令牌，并会根据 JWKS 在本地检查访问令牌。它会从 auth 实例读取签名密钥，而不是请求自身的 `/jwks` 端点，因此也适用于无法向自身主机名发送请求的运行时。密钥会缓存五分钟；如果令牌指定了未知密钥，则会提前重新获取。DPoP 重放保护默认使用 auth 实例的数据库适配器，因此可跨服务器实例生效；只有需要其他共享存储时，才传入 `dpop.replayStore`。
+包装器会将经过验证的访问令牌声明作为第二个回调参数传递，而不是作为数据库记录传递。示例将身份验证保留在路由边界；如果工具需要令牌上下文，请将这些声明转换为 SDK 的 `AuthInfo`，并通过 `mcpServerHandler.fetch(request, { authInfo })` 传递。`requireMcpAuth` 永远不会暴露刷新令牌，并会根据 JWKS 在本地检查访问令牌。它会从 auth 实例读取签名密钥，而不是请求自身的 `/jwks` 端点，因此也适用于无法向自身主机名发送请求的运行时。密钥会缓存五分钟；如果令牌指定了未知密钥，则会提前重新获取。如果重新获取失败或超时，距上次成功获取不到十分钟的密钥集仍可验证指定了集合内密钥或未指定密钥的令牌。自定义 `jwt.adapter.getJwks` 提供的密钥不会缓存，因而不适用此回退规则。参见[验证访问令牌](/docs/plugins/oauth-provider/resource-server#verify-access-tokens)。DPoP 重放保护默认使用 auth 实例的数据库适配器，因此可跨服务器实例生效；只有需要其他共享存储时，才传入 `dpop.replayStore`。
 
 默认情况下，`requireMcpAuth` 会从 auth 上下文读取服务器解析后的 Better Auth URL，并将其用作预期的 issuer 和资源。如果 `mcp({ resource })` 使用了不同的标识符，请将相同的值传递给 `requireMcpAuth`，如上所示。`jwt.issuer` 为自定义值时，请覆盖 issuer。若要改为通过 HTTP 获取密钥（例如授权服务器独立运行时），请设置 `jwksUrl`：
 
@@ -244,6 +244,10 @@ requireMcpAuth(auth, handler, {
     challengeScopes: ["openid", "profile"] // advertised in the 401 challenge
 })
 ```
+
+如果未设置 `resource` 选项，受众检查会使用 Better Auth 服务器的 URL。为 MCP 资源签发的令牌会因受众不匹配而返回 `invalid_token`。[MCP 授权规范](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization#token-handling)要求 MCP 服务器验证令牌的目标受众确实是该服务器。规范还[要求 MCP 客户端将服务器自身的 URI 作为 `resource` 参数发送](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization#resource-parameter-implementation)。默认受众不是该 URI。
+
+`requireMcpAuth` 会拒绝没有 `aud` 声明的不透明访问令牌。省略 `resource` 参数的令牌请求会使用绑定到授权码的资源，刷新请求会使用刷新令牌中存储的资源。如果既未指定资源，也没有已绑定的资源，访问令牌将是不透明令牌。规范[要求 MCP 客户端在授权和令牌请求中发送 `resource` 参数](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization#resource-parameter-implementation)，因此符合规范的客户端不受影响。
 
 要要求作用域，请传入 `requiredScopes`。缺少其中任何作用域的令牌都会被拒绝，并收到带有 `insufficient_scope` 质询的 `403`；该质询会列出所有缺失的作用域，因此客户端可以一次性针对所有作用域重新授权（[step-up authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization#step-up-authorization-flow)）：
 

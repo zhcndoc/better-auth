@@ -32,16 +32,11 @@
 
 3. 安装 [pnpm](https://pnpm.io/)
 
-   > **注意：**本项目配置为通过
-   > [corepack](https://github.com/nodejs/corepack) 管理 [pnpm](https://pnpm.io/)。
-   > 安装后，首次使用时系统会提示你安装正确的 pnpm
-   > 版本
-
-   你也可以使用 `npm` 安装：
-
    ```bash
    npm install -g pnpm
    ```
+
+   pnpm 会自动切换到 `packageManager` 中指定的版本。
 
 4. 安装项目依赖：
 
@@ -187,7 +182,7 @@ LEFTHOOK_EXCLUDE=spell git commit -m "your message"
 ### 分支目标
 
 - **`main` 是稳定分支。**它会发布 bug 修复、安全相关工作、增量改进，以及不需要用户采取行动的行为变更。新功能也可以合入该分支，只要它们经过充分测试、不具破坏性，并且可以安全地立即采用。
-- **`next` 是 beta 分支。**它会在 beta 周期（为用户留出适应时间）之后发布新功能、重构和破坏性变更。
+- **`next` 是 beta 分支。**它会在 beta 周期（为用户留出适应时间）之后发布新功能、重构和破坏性变更。若要修复仅存在于该分支上的行为，请直接以 `next` 为目标分支。此类修复可以使用 patch changeset。
 
 自动化会将带有 `minor` 或 `major` changeset 的 PR 从 `main` 移至 `next`。
 
@@ -212,7 +207,7 @@ LEFTHOOK_EXCLUDE=spell git commit -m "your message"
 
 ### 提交 PR
 
-1. 针对 **`main`** 分支创建 pull request。
+1. 针对按[分支目标](#branch-targeting)选定的分支创建 pull request。
 
 2. PR 标题必须遵循 [Conventional Commits](https://www.conventionalcommits.org/) 格式，并可选添加受影响的软件包或功能的 scope：
 

@@ -361,6 +361,7 @@ export const auth = betterAuth({
 * `redirectURI`：OAuth 回调的自定义重定向 URI（可选）
 * `scope`：要请求的其他 OAuth 作用域（可选）
 * `mapProfileToUser`：将提供商资料映射到用户的自定义函数（可选）
+* `getAccountFields`：为 `account.additionalFields` 中声明的字段返回值的自定义函数。创建或关联提供商账户时，Better Auth 会在该账户上存储这些值。当 `account.updateAccountOnSignIn` 不为 `false` 时，Better Auth 会在登录时更新这些值（可选）
 * `disableSignUp`：禁止新用户注册（可选）
 * `disableImplicitSignUp`：禁止新用户隐式注册（可选）
 * `overrideUserInfoOnSignIn`：登录时使用提供商用户信息覆盖用户信息（可选）

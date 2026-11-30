@@ -8,7 +8,7 @@ description: Kakao 提供者的配置和使用方法。
   <Step>
     ### 获取 Kakao 凭据
 
-    要使用 Kakao 登录，需要客户端 ID 和客户端密钥。可以从 [Kakao 开发者门户](https://developers.kakao.com)获取这些信息。
+    要使用 Kakao 登录，需要 Kakao 的 [REST API 密钥](https://developers.kakao.com/docs/en/app-setting/app#rest-api-key)和[客户端密钥](https://developers.kakao.com/docs/en/app-setting/app#client-secret)。使用 REST API 密钥作为 `clientId`。Kakao 默认启用客户端密钥，因此必须配置 `clientSecret`。可以从 [Kakao 开发者门户](https://developers.kakao.com)获取这些信息。
 
     对于本地开发，需要将重定向 URL 设置为 `http://localhost:3000/api/auth/callback/kakao`。在生产环境中，应将其设置为应用程序的 URL。如果更改了身份验证路由的默认路径，则需要相应地更新重定向 URL。
   </Step>
@@ -17,11 +17,6 @@ description: Kakao 提供者的配置和使用方法。
     ### 配置提供者
 
     要配置提供者，需要导入提供者并将其传递给实例的 `socialProviders` 选项。
-
-    <Callout type="info">
-      * 默认范围为 `account_email`、`profile_image`、`profile_nickname`。
-      * 请注意，要获取 `account_email`，应用必须是**商业应用**（已完成业务认证的应用）。详情请参阅 [Kakao Login 范围文档](https://developers.kakao.com/docs/latest/kakaologin/utilize#scope-user)。
-    </Callout>
 
     ```ts title="auth.ts"
     import { betterAuth } from "better-auth"
@@ -40,9 +35,7 @@ description: Kakao 提供者的配置和使用方法。
   <Step>
     ### 使用 Kakao 登录
 
-    要使用 Kakao 登录，可以在客户端使用提供的 `signIn.social` 函数。`signIn` 函数接收一个包含以下属性的对象：
-
-    * `provider`：要使用的提供者。必须设置为 `kakao`。
+    要使用 Kakao 登录，可以在客户端使用提供的 `signIn.social` 函数。
 
     ```ts title="auth-client.ts"
     import { createAuthClient } from "better-auth/client"
@@ -50,9 +43,80 @@ description: Kakao 提供者的配置和使用方法。
 
     const signIn = async () => {
         const data = await authClient.signIn.social({
-            provider: "kakao"
+            provider: "kakao" // [!code highlight]
         })
     }
     ```
   </Step>
 </Steps>
+
+## 用法 [#usage]
+
+### 使用 Kakao ID 令牌登录 [#sign-in-with-kakao-using-id-token]
+
+如果应用通过 Kakao 的原生 SDK（Android、iOS 或 Flutter）登录，可以将 ID 令牌传给 `signIn.social`，无需重定向即可登录。
+
+1. 在 Kakao 开发者控制台启用 [OpenID Connect](https://developers.kakao.com/docs/en/kakaologin/prerequisite#kakao-login-oidc)。
+2. SDK 的 ID 令牌签发给初始化 SDK 时所用的应用密钥，因此请将原生应用密钥添加到 `clientId`。将 REST API 密钥保留在首位，因为重定向流程会使用第一个密钥。
+
+```ts title="auth.ts"
+import { betterAuth } from "better-auth"
+
+export const auth = betterAuth({
+    socialProviders: {
+        kakao: {
+            clientId: [
+                process.env.KAKAO_REST_API_KEY as string, // [!code highlight]
+                process.env.KAKAO_NATIVE_APP_KEY as string, // [!code highlight]
+            ],
+            clientSecret: process.env.KAKAO_CLIENT_SECRET as string,
+        },
+    }
+})
+```
+
+```ts title="auth-client.ts"
+const data = await authClient.signIn.social({
+    provider: "kakao",
+    idToken: {
+        token: kakaoIdToken, // ID token from the Kakao SDK
+    },
+})
+```
+
+Better Auth 根据 ID 令牌中的声明（`sub`、`nickname`、`picture` 和 `email`）创建用户。ID 令牌没有邮箱验证状态，因此 `emailVerified` 为 `false`。只有 Kakao 是[受信任的提供者](/docs/concepts/users-accounts#forced-linking)之一时，才会关联使用相同邮箱的现有用户。
+
+## 选项 [#options]
+
+### 范围 [#scopes]
+
+默认范围为 `account_email`、`profile_image` 和 `profile_nickname`。**商业应用**和**测试应用**可以获取 `account_email`。详情请参阅 [Kakao Login 使用文档](https://developers.kakao.com/docs/en/kakaologin/utilize#scope-user)。
+
+如果应用启用了 OpenID Connect，请将 `openid` 添加到 `scope`，也可在重定向流程中收到 ID 令牌。
+
+如果应用无法配置 `account_email`，请将 `disableDefaultScope` 设为 `true`，并在 `scope` 中列出仍需使用的范围。
+
+```ts title="auth.ts"
+import { betterAuth } from "better-auth"
+
+export const auth = betterAuth({
+    socialProviders: {
+        kakao: {
+            clientId: process.env.KAKAO_CLIENT_ID as string,
+            clientSecret: process.env.KAKAO_CLIENT_SECRET as string,
+            disableDefaultScope: true, // [!code highlight]
+            scope: ["profile_image", "profile_nickname"], // [!code highlight]
+        },
+    }
+})
+```
+
+## 故障排查 [#troubleshooting]
+
+### `KOE205` 错误 [#koe205-error]
+
+如果授权请求包含应用尚未启用的范围，Kakao 会返回 `KOE205`。请在 Kakao 开发者控制台启用该范围，或按照[范围](#scopes)中的说明修改请求的范围。
+
+### `email_not_found` 错误 [#email_not_found-error]
+
+如果未请求 `account_email` 或用户未授予该范围，Kakao 不会返回邮箱。使用 ID 令牌登录也会因同样的原因失败，并返回 `USER_EMAIL_NOT_FOUND`。可以按照[处理不提供邮箱的提供商](/docs/concepts/oauth#handling-providers-without-email)中的说明，通过 `mapProfileToUser` 添加回退处理。

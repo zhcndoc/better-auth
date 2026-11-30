@@ -11,7 +11,7 @@ description: 构建 authorize 端点用于重定向的登录、授权同意和�
 
 为了防止用户在各页面间跳转时有人更改 authorize 参数，每次重定向都会以签名查询的形式携带原始参数。页面会通过 `oauth_query` 将其传回，Better Auth 验证后才会继续流程。查询被修改或过期时会以 `invalid_signature` 错误失败。例如，更改了 `redirect_uri` 的查询会失败。签名涵盖所有 authorize 参数（包括自定义参数），并会在 `codeExpiresIn` 后过期（默认 10 分钟）。
 
-`oauthProviderClient` 插件会在每个 POST 请求中发送当前页面 URL 中的 `oauth_query`。如果通过其他方式调用端点，请自行发送签名查询。你自己的页面参数可以放在同一 URL 中，但不要将其加入 `oauth_query`。
+只有页面 URL 包含已签名的 OAuth 查询时，`oauthProviderClient` 插件才会向 GET 和 DELETE 之外的请求添加 `oauth_query`。插件处理 JSON 对象和表单编码的请求体，其他请求体（例如 `FormData`）按原样发送。如果以其他方式调用端点，或发送其他类型的请求体，请自行发送已签名的查询。页面自身的参数可以放在同一个 URL 中，请勿将其放入 `oauth_query`。
 
 authorize 端点会按顺序执行以下步骤，并在首次需要用户操作时停止：
 
@@ -33,7 +33,7 @@ Better Auth 也会对 authorize 请求应用以下规则（[OAuth 2.1 §4.1.1](h
 
 ## Login page
 
-若要将用户引导至登录页面，请设置 `loginPage`。登录请求携带 `oauth_query` 并创建会话后，插件会继续授权流程。使用 `oauthProviderClient` 时，页面无需编写 OAuth 代码。
+若要将用户引导至登录页面，请设置 `loginPage`。登录请求携带 `oauth_query` 并创建会话后，插件会继续授权流程。经提供者回调返回的登录仅在使用 `/sign-in/social` 时继续此流程，OIDC 提供者还可使用 `/sign-in/sso`。SAML 和通用 OAuth 登录则在 `callbackURL` 结束。使用 `oauthProviderClient` 时，页面无需编写 OAuth 代码。
 
 ```ts title="auth.ts"
 oauthProvider({
@@ -80,7 +80,17 @@ const client = await auth.api.getOAuthClientPublic({
 });
 ```
 
-对于非管理员创建的客户端，其名称、标志和链接由注册者提供。动态注册客户端、CIMD 客户端，以及未设置 [`clientPrivileges`](/docs/plugins/oauth-provider/clients#client-crud-privileges) 时由任意已登录用户通过 `createOAuthClient` 创建的客户端都属于此类。因此，也请显示已签名 `redirect_uri` 中的主机。只有在 `logo_uri`、`client_uri`、`tos_uri` 和 `policy_uri` 以 `https:` 开头时才渲染它们。然后显示申请的 `scope` 和 `claims.userinfo` 名称，并根据用户选择调用 `oauth2.consent`。
+对于非管理员创建的客户端，其名称、标志和链接由注册者提供。动态注册客户端、[CIMD](/docs/plugins/cimd) 客户端，以及未设置 [`clientPrivileges`](/docs/plugins/oauth-provider/clients#client-crud-privileges) 时由任意已登录用户通过 `createOAuthClient` 创建的客户端都属于此类。请将 `client_name`、`logo_uri`、`client_uri`、`tos_uri` 和 `policy_uri` 视为客户端对自身的声明（[RFC 7591 §5](https://datatracker.ietf.org/doc/html/rfc7591#section-5)）。客户端可以复制知名应用的名称或标志，这些字段无法证明客户端的身份。
+
+在同意页面上：
+
+* 显示已签名的 `redirect_uri` 中的主机，以便用户确认响应的去向。原生应用可以使用 `com.example.app:/callback` 等无主机的私用 scheme。遇到这类情况时显示完整 URI。
+* 如果 `client_id` 是 HTTPS URL（例如 CIMD 客户端），也显示其主机。这样用户可以核对请求是否来自预期的应用（[CIMD draft-03 §10.6](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-client-id-metadata-document-03#section-10.6)）。
+* 将 `client_name` 和 `client_uri` 显示为客户端提供的文字，例如“Acme Notes 自称位于 acme.example”。请勿据此标记客户端已验证。对于 CIMD 客户端，只有 `originBoundFields` 包含 `client_uri` 时，才要求它与 `client_id` 同源。即便同源，也只能证明链接与 `client_id` 主机有关，无法证明运营者身份。仅为你自行审核过的客户端（例如允许列表中的客户端）显示验证标记。
+* 仅在 `client_uri`、`tos_uri` 和 `policy_uri` 以 `https:` 开头时将它们渲染为链接。其他情况请显示为纯文本或省略。
+* 请勿将 `logo_uri` 放入 `<img>` 标签。Better Auth 不会获取或代理标志。直接引用远程图片会让客户端在审核后更换图片、向用户提供不同的图片，以及得知用户何时打开页面。可以省略标志，或自行获取后通过可信服务器提供。获取的 URL 来自客户端，因此请在连接时拒绝私有和内部地址，禁止跟随重定向，并限制响应大小。确认结果是内容安全策略允许的有效图片。[CIMD draft-03 §10.9](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-client-id-metadata-document-03#section-10.9) 对显示 CIMD 客户端标志的服务器有此要求。
+
+然后显示申请的 `scope` 和 `claims.userinfo` 名称，并根据用户选择调用 `oauth2.consent`。
 
 <APIMethod path="/oauth2/consent" method="POST" requireSession>
   ```ts

@@ -476,6 +476,8 @@ export const auth = betterAuth({
 });
 ```
 
+<span id="forced-linking" />
+
 #### 强制关联
 
 你可以指定一组“受信任提供者”。当用户通过该类提供者登录时，即使提供者未确认邮箱验证状态，其账户也会自动关联。请慎用此功能，因可能增加账户被接管风险。
@@ -514,6 +516,8 @@ export const auth = betterAuth({
     },
 });
 ```
+
+<span id="manually-linking-accounts" />
 
 #### 手动关联账户
 

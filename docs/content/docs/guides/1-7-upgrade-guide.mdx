@@ -84,44 +84,60 @@ Better Auth 1.7.0 到 1.7.2 在 `account` 表中添加了必需的 `issuer` 列�
 **账号 schema 与 1.6 相同。** 无需添加任何列。
 
 <Callout type="warn">
-  只有运行过 1.7.0 到 1.7.2 的数据库才需要执行以下步骤。新行不再写入 `issuer`，因此在放宽约束之前，`NOT NULL` 列会拒绝所有注册和账号关联操作。
+  使用 1.7.0 到 1.7.2 创建或迁移的数据库需要执行以下清理。必需的 `issuer` 列会拒绝新账号写入，schema 检查也可能阻止现有账号登录和会话请求。
 </Callout>
 
 <Steps>
   <Step>
-    #### 检查该列是否存在
+    #### 检查列和索引 [#check-the-column-and-index]
 
     ```sql
-    SELECT * FROM account LIMIT 0;
+    SELECT * FROM account WHERE 1 = 0;
     ```
 
-    如果结果中没有 `issuer` 列，则无需操作。`account` 表中已有数据的 1.6 数据库无法添加此列，因为没有默认值的 `NOT NULL` 列无法添加到已填充数据的表中。
+    在 MySQL 上，还需运行 `SHOW INDEX FROM account`。按 `Key_name` 查找旧的唯一索引，并检查它的 `Column_name` 行。如果已删除 `issuer`，索引可能仍存在，并且只包含 `accountId`。如果该列和旧索引都已移除，清理就已完成。
   </Step>
 
   <Step>
     #### 放宽约束
 
-    删除约束即可，并且可以恢复。删除列是独立的清理操作，可在任何时候执行。
+    在切换期间暂停身份验证和后台写入，确保索引移除期间没有实例写入账号。先移除 `issuer` 索引，再将该列改为允许空值，或删除该列。
 
     <Callout type="warn">
       先删除索引，再删除列。MySQL 会保留列消失后仍引用该列的索引，并在其余列上重建索引，从而将复合唯一索引变成仅针对 `accountId` 的唯一约束。这会拒绝同一用户在两个提供方持有相同账号 ID 的情况。
     </Callout>
 
-    <Tabs items={["Postgres", "MySQL and SQL Server", "SQLite", "Prisma and Drizzle", "MongoDB"]}>
+    <Tabs items={["Postgres", "MySQL", "SQL Server", "SQLite", "Prisma and Drizzle", "MongoDB"]}>
       <Tab value="Postgres">
         ```sql
+        DROP INDEX "account_issuer_accountId_uidx";
         ALTER TABLE account ALTER COLUMN issuer DROP NOT NULL;
-        DROP INDEX account_issuer_accountId_uidx;
         ```
       </Tab>
 
-      <Tab value="MySQL and SQL Server">
+      <Tab value="MySQL">
+        如果旧的唯一索引仍存在，请删除它。如果已经删除 `issuer`，只需执行这一步。
+
         ```sql
-        ALTER TABLE account MODIFY issuer VARCHAR(255) NULL;
         DROP INDEX account_issuer_accountId_uidx ON account;
         ```
 
-        在严格模式之外，MySQL 从不会拒绝此插入操作。它会将 `issuer` 填为空字符串，因此注册仍会正常进行，而唯一索引会悄悄变成仅针对 `accountId` 的约束。这里也需要放宽该列。
+        如果 `issuer` 仍存在且为必填列，请将它改为允许空值。先检查 `SHOW CREATE TABLE account`。示例使用生成的列类型。如果你自定义了列的类型、字符集或排序规则，请重新声明这些属性，因为 `MODIFY` 会重置省略的属性。
+
+        ```sql
+        ALTER TABLE account MODIFY issuer VARCHAR(191) NULL;
+        ```
+
+        在非严格模式下，MySQL 可以将缺失的必填 `issuer` 填为空字符串。仍然存在的唯一索引随即会拒绝不同提供方使用相同的账号 ID。这类数据库也需要清理。
+      </Tab>
+
+      <Tab value="SQL Server">
+        ```sql
+        DROP INDEX account_issuer_accountId_uidx ON dbo.account;
+        ALTER TABLE dbo.account ALTER COLUMN issuer VARCHAR(255) NULL;
+        ```
+
+        SQL Server 要求 `ALTER COLUMN` 重新声明列的类型和可空性，上述语句重新声明了生成的 `VARCHAR(255)`。如果你自定义了列的类型、长度或排序规则，请从 `INFORMATION_SCHEMA.COLUMNS` 读取当前定义，并连同 `NULL` 一起重新声明。更改类型可能失败或转换现有的发行者值，省略 `COLLATE` 会将该列重置为数据库的默认排序规则。
       </Tab>
 
       <Tab value="SQLite">
@@ -134,11 +150,13 @@ Better Auth 1.7.0 到 1.7.2 在 `account` 表中添加了必需的 `issuer` 列�
       </Tab>
 
       <Tab value="Prisma and Drizzle">
-        请重新生成，而不是编写 SQL。生成的 `account` 模型会同时删除该字段和复合唯一索引，并由你自己的工具生成迁移。
+        生成 1.7.3 schema，确认 `issuer` 及其索引已移除，再使用 ORM 的迁移工具应用变更：
 
         ```bash
         npx auth@latest generate
         ```
+
+        如适用，请重新生成 Prisma 客户端，并一起部署更新后的 schema 和客户端。Drizzle 会检查配置的 schema 对象，Prisma 会检查生成的客户端，这两项检查均无法证明迁移已应用到数据库。
       </Tab>
 
       <Tab value="MongoDB">
@@ -150,17 +168,21 @@ Better Auth 1.7.0 到 1.7.2 在 `account` 表中添加了必需的 `issuer` 列�
       </Tab>
     </Tabs>
 
-    生成的索引名称为 `account_issuer_accountId_uidx`。如果你自己的迁移使用了其他名称，请相应调整；如果你在 1.7 中通过 `account.fields.issuer` 重命名了列，请使用自己的列名。
+    示例使用生成的索引名 `account_issuer_accountId_uidx`。请使用实际的 schema 名、表名、列名和索引名，包括先前通过 `account.fields.issuer` 配置的映射。
   </Step>
 
   <Step>
     #### 确认
 
-    注册一个新用户，并使用现有账号登录。
+    重启每个应用实例以清除缓存的 schema 不匹配状态，然后注册一个新用户，并使用现有账号登录。
   </Step>
 </Steps>
 
-在 1.7.0 到 1.7.2 中共享同一个账号发行者的提供方配置，不再会合并到同一个账号行中。与 1.6 一样，每个提供方 ID 都会重新保留自己的行。
+如果多个登录连接在 1.7.0 到 1.7.2 中共享同一个账号行，清理后其中一些连接可能无法使用。现在每个提供方 ID 都需要自己的账号行。移除发行者值之前，请确定哪些连接需要重新关联到原有用户。
+
+对于 OAuth 登录，用户可以先通过仍可用的连接登录，再[关联缺失的连接](/docs/concepts/users-accounts#manually-linking-accounts)。让用户退出后使用该连接重新登录，确认登录的是原账号。
+
+对于 SSO，用户无法自行关联连接。配置 [`resolveUser`](/docs/plugins/sso/provisioning#resolve-sso-users)，将每个经过验证的 SSO 身份匹配到正确的现有用户。`resolveUser` 需要支持原生事务的适配器。如果没有此类适配器，可通过[经过域验证的邮箱关联](/docs/plugins/sso/provisioning#how-sso-users-are-matched)将身份关联到现有用户。如果两种方式都不可用，请保持连接停用，直到有经过验证的恢复途径。
 
 账号专用 API 现在使用明确的强类型选择器。从 `listAccounts` 读取 `id`，然后将其作为 `accountId` 传递给 `unlinkAccount`。对于 `getAccessToken`、`refreshToken` 和 `accountInfo`，请从以下请求形状中选择一个：
 

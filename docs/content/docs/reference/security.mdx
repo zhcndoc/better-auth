@@ -52,9 +52,9 @@ Better Auth 包含多重防护措施以防止跨站请求伪造（CSRF）攻击�
 4. **首次登录的 Fetch Metadata 防护**
    Better Auth 还使用 [Fetch Metadata 头部](https://developer.mozilla.org/en-US/docs/Web/Security/Attacks/CSRF#fetch_metadata)（`Sec-Fetch-Site`、`Sec-Fetch-Mode`、`Sec-Fetch-Dest`）为 **首次登录场景** 提供额外的 CSRF 防护，此时客户端尚未拥有任何 Cookie。
 
-   此防护适用于 **登录和注册邮件路由**，这些路由接受表单提交（简单请求）以支持渐进增强模式。
+   此防护适用于浏览器可以通过**简单请求**调用的路由，包括支持渐进增强、接受表单提交的邮箱登录和注册路由，以及无需请求体的路由，例如匿名登录。
 
-   当收到 **没有 Cookie** 的登录或注册请求时：
+   当收到**没有 Cookie** 的此类请求时：
 
    * 如果浏览器指示 **跨站导航**（例如：`Sec-Fetch-Site: cross-site` 且 `Sec-Fetch-Mode: navigate`），Better Auth **会阻止**该请求，将其视为潜在的登录 CSRF 攻击。
 

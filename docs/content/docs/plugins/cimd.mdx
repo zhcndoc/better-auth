@@ -7,7 +7,7 @@ description: 从 HTTPS 元数据文档中发现 OAuth 客户端。
 
 `OAuth2` `MCP`
 
-[客户端 ID 元数据文档 draft-02](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-client-id-metadata-document-02) 允许 OAuth 客户端在无需预先注册的情况下标识自身。客户端的 `client_id` 是其托管的元数据文档的精确 HTTPS URL。Better Auth 会验证该文档，并通过 OAuth Provider 的规范注册路径持久化客户端。
+[客户端 ID 元数据文档 draft-02](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-client-id-metadata-document-02) 允许 OAuth 客户端在无需预先注册的情况下标识自身。客户端的 `client_id` 是其托管的元数据文档的精确 HTTPS URL。Better Auth 会验证该文档，并通过 OAuth Provider 的规范注册路径持久化客户端。验证遵循 draft-02。如果 [draft-03](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-client-id-metadata-document-03) 更改了规则，本页会注明所依据的 draft-03 章节。
 
 MCP 2026-07-28 规范性地引用了 CIMD draft-00。将 `cimd()` 与 `mcp()` 组合时，请使用 `metadataProfile: "mcp-2026-07-28"`。此显式配置文件会添加 MCP 所要求的 `client_name` 和 `redirect_uris` 字段，同时不会将 draft-00 的限制强加给通用的 draft-02 客户端。
 
@@ -49,7 +49,7 @@ MCP 2026-07-28 规范性地引用了 CIMD draft-00。将 `cimd()` 与 `mcp()` �
   </Step>
 </Steps>
 
-`fetchClientMetadataResource` 是必需的。Node.js 部署可以使用上面所示的 `@better-auth/cimd/node` 实现。它会解析原始主机名一次，如果任何 DNS 结果不可公开路由，则拒绝请求；在隔离连接上固定一个获准的地址；保留原始 Host 和 TLS 证书身份；并且永不跟随重定向。此传输有意仅支持 `GET` 和 `HEAD`，这是 CIMD 用于检索元数据资源的方法。
+`fetchClientMetadataResource` 是必需的。Node.js 部署可以使用上面所示的 `@better-auth/cimd/node` 实现。它只解析一次原始主机名，任何 DNS 结果不可公开路由时均拒绝请求。它通过隔离连接仅连接到已验证的地址，如果一个地址不可达则尝试下一个，并保留原始 Host 和 TLS 证书身份，且不跟随重定向。元数据 URL 的主机如果是公共 IP 字面量，例如 `https://[2606:2800:220:1:248:1893:25c8:1946]/client.json`，则跳过 DNS 并直接连接该地址。此时证书必须包含该 IP 地址，非公共的字面量会被拒绝。收到中止信号时，传输层会停止等待 DNS。系统解析器无法取消已经开始的查询，因此查询会继续运行，直到解析器响应或超时。为限制这些工作，一个进程最多可有 16 个未完成的查询，包括已停止等待的查询。达到 16 个时，向任何主机名发起获取都会立即失败。插件与触发[元数据获取限制](#persistence-and-refresh)时一样，返回 HTTP 429 `temporarily_unavailable`，且不会为该客户端启动 `minimumFetchInterval` 退避。被拒绝的获取仍计入滚动窗口预算。此传输有意仅支持 `GET` 和 `HEAD`，这是 CIMD 用于检索元数据资源的方法。
 
 Bun、Deno、Workers 和其他运行时必须在其网络边界提供等效的安全传输。元数据文档以及发现机制所拥有的资源（例如 `jwks_uri`）都使用相同的传输。
 
@@ -97,7 +97,7 @@ cimd({
     maximumFetchesPerMinute: 120,
     maximumFetchesPerOriginPerMinute: 30,
   },
-  originBoundFields: ["post_logout_redirect_uris", "client_uri"],
+  originBoundFields: ["post_logout_redirect_uris"],
   isMetadataDocumentUrlAllowed(clientIdUrl) {
     return new URL(clientIdUrl).hostname.endsWith(".trusted.example");
   },
@@ -132,6 +132,11 @@ export const cimdOptionsType = {
 		description:
 			"Maximum and fallback cache freshness lifetime. Expired entries are revalidated on the next client resolution; no periodic or background fetch runs. Number values are seconds; strings are duration expressions.",
 	},
+	metadataStaleIfError: {
+		type: "number | string",
+		description:
+			"刷新元数据文档时发生暂时性故障后，可以继续使用存储的客户端的时间，从上次验证起算，最长 24 小时。数值单位为秒，字符串为时长表达式。",
+	},
 	maxCacheEntries: {
 		type: "number",
 		default: "1000",
@@ -147,15 +152,21 @@ export const cimdOptionsType = {
 	},
 	originBoundFields: {
 		type: "string[]",
-		default: '["post_logout_redirect_uris", "client_uri"]',
+		default: '["post_logout_redirect_uris"]',
 		description:
-			"Metadata URL fields that must share the client_id origin. Redirect URIs are excluded by default because authorization still requires exact matching. Authority-free private-use URIs such as com.example.app:/logout have no origin and are exempt; host-bearing custom-scheme URIs in post_logout_redirect_uris must still match the client_id origin.",
+			"必须与 client_id 同源的元数据 URL 字段。默认只限制 post_logout_redirect_uris。redirect_uris 不受此限制，因为授权仍要求重定向 URI 完全匹配。client_uri、logo_uri、tos_uri 和 policy_uri 等说明性 URI 默认不受同源限制。两个字段都豁免 HTTP(S) 环回重定向 URL。redirect_uris 豁免所有私用重定向 URI，post_logout_redirect_uris 仅豁免 com.example.app:/logout 这类不含 authority 的私用 URI。",
 	},
 	isMetadataDocumentUrlAllowed: {
 		type: "(clientIdUrl, context) => boolean | Promise<boolean>",
 		default: "always allow",
 		description:
 			"Optional application policy evaluated before the required transport runs.",
+	},
+	isCrossOriginJwksUriAllowed: {
+		type: "({ clientId, jwksUri }, context) => boolean | Promise<boolean>",
+		default: "始终拒绝",
+		description:
+			"允许既不与 client_id 同源也不来自可信来源的 jwks_uri。只针对这类 jwks_uri 在注册、刷新、管理员更新客户端和验证每个客户端断言之前调用。仅返回或解析为 true 时放行。参见密钥集来源。",
 	},
 	onClientCreated: {
 		type: "(event: CimdClientCreatedEvent) => void | Promise<void>",
@@ -170,6 +181,14 @@ export const cimdOptionsType = {
 
 <TypeTable type={cimdOptionsType} />
 
+### 同源字段 [#origin-bound-fields]
+
+`originBoundFields` 防止元数据文档声明位于其他域的 URI。默认只检查 `post_logout_redirect_uris`。两个字段的 HTTP(S) 环回重定向 URL 均不受此检查约束。`redirect_uris` 豁免所有私用重定向 URI。`post_logout_redirect_uris` 仅豁免 `com.example.app:/logout` 这类不含 authority 的私用 URI。
+
+`client_uri`、`logo_uri`、`tos_uri` 和 `policy_uri` 等说明性 URI 默认不受同源限制。应用网站和元数据文档往往托管在不同的来源。[CIMD draft-03 §4.4](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-client-id-metadata-document-03#section-4.4) 禁止授权服务器要求 `client_uri` 与 `client_id` 或任何重定向 URI 同源。将 `client_uri` 加入 `originBoundFields` 属于自定义策略，且与草案冲突。网站使用另一来源的客户端会注册失败。
+
+无论是否受同源限制，每个说明性 URI 都必须是公网主机上不含凭据的 HTTP(S) URL。
+
 ## Draft-02 验证
 
 通用 CIMD 验证遵循 draft-02：
@@ -180,7 +199,7 @@ export const cimdOptionsType = {
 * OAuth Provider 仍然是受支持授权类型、响应类型、重定向策略和身份验证能力的权威来源
 * 声明 `client_credentials` 并不会授予机器作用域。新发现的客户端会持久化一个由服务器拥有、为空的 `clientCredentialsScopes` 上限，在管理员分配已批准的作用域之前无法使用该授权类型。元数据刷新会保留该上限，且无法创建、扩大或清除该上限
 * Better Auth 支持发现客户端使用 `none` 和 `private_key_jwt`。内联 `jwks` 必须使用 RFC 7517 `{ "keys": [...] }` 对象格式。EC 密钥必须使用 P-256、P-384 或 P-521；OKP 密钥必须使用 Ed25519。裸数组、对称密钥方法、密钥字段、私有 JWK 材料、其他曲线，以及声明的算法与密钥类型和曲线不匹配的情况都会被拒绝
-* `client_uri`、`logo_uri`、`tos_uri` 和 `policy_uri` 必须是不包含凭据的公共 HTTP(S) URL。Better Auth 不会获取或渲染远程徽标
+* `client_uri`、`logo_uri`、`tos_uri` 和 `policy_uri` 必须是不包含凭据的公共 HTTP(S) URL。Better Auth 不会获取或渲染远程徽标。`client_name` 和这些 URL 均是客户端自己的声明，无法证明其身份。在同意页面上显示 `client_id` 的主机，并且仅提供你自行获取且信任的徽标副本。参见[登录和同意页面](/docs/plugins/oauth-provider/sign-in-flow#consent-page)。
 * `backchannel_logout_uri` 和 `backchannel_logout_session_required` 会被拒绝，因为它们会授权在注入的 GET 传输之外执行 OP 端 POST
 * 文档不能提供服务器拥有的字段，包括资源链接和管理控制项
 * 未知成员会被忽略且永远不会持久化。非标准的驼峰命名存储别名，以及 client-credentials 作用域权限的两种拼写都会被剥离；已识别的凭据、权限和服务器控制字段仍会导致致命错误
@@ -194,15 +213,84 @@ export const cimdOptionsType = {
 }
 ```
 
+## 密钥集来源 [#key-set-origin]
+
+默认情况下，发现客户端的 `jwks_uri` 必须与其 `client_id` URL 同源，或位于你配置的某个 [`trustedOrigins`](/docs/reference/options#trustedorigins) 上。否则 Better Auth 会拒绝该客户端，并返回 `jwks_uri must belong to a trusted origin or the Client ID Metadata Document origin`。
+
+元数据文档可由客户端自行发布，Better Auth 会获取文档指定的 `jwks_uri`。该请求不受 `isMetadataDocumentUrlAllowed` 或 `metadataFetchPolicy` 控制。同源规则限制了文档可以让服务器请求的来源（[CIMD draft-03 §4.4](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-client-id-metadata-document-03#section-4.4)、[§10.7](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-client-id-metadata-document-03#section-10.7)）。
+
+有些客户端在一个主机发布文档，在另一个主机发布密钥。要接受这类客户端，请在 `isCrossOriginJwksUriAllowed` 中针对该客户端来源和密钥来源返回 `true`：
+
+```ts title="auth.ts"
+cimd({
+  fetchClientMetadataResource,
+  isCrossOriginJwksUriAllowed: ({ clientId, jwksUri }) =>
+    new URL(clientId).origin === "https://client.example.com" &&
+    new URL(jwksUri).origin === "https://keys.example.com",
+});
+```
+
+请同时匹配客户端来源和密钥来源。如果对所有 `client_id` 放行某个密钥来源，任何文档都能让服务器获取该来源的任意 URL。
+
+请勿将密钥来源加入 `trustedOrigins`。`trustedOrigins` 适用于整个应用，该来源也会在重定向和请求来源检查中被信任。
+
+Better Auth 仅针对默认规则拒绝的 `jwks_uri` 调用 `isCrossOriginJwksUriAllowed`。调用时机包括：
+
+* 文档首次注册时
+* 每次刷新文档时
+* 管理员更新客户端时，例如设置 `client_credentials_scopes`
+* 验证每个客户端断言之前，因此应保持该函数快速
+
+只有返回或解析为 `true` 时才会接受密钥集。返回 `false`、抛出错误或 Promise 被拒绝时，仍然会以同一错误拒绝。其他 `jwks_uri` 检查仍会先执行：使用 HTTPS、不含凭据、不含片段，且主机可以公开访问。密钥仍通过 `fetchClientMetadataResource` 获取。
+
+<span id="persistence-and-refresh" />
+
 ## 持久化和刷新
 
 发现的客户端会存储在 `oauthClient` 中，并带有 `clientDiscoveryId: "cimd"`。该可为空的来源字段可防止现有的托管客户端或 DCR 客户端仅仅因为其标识符以 `https://` 开头而被接管，包括在固定 ID 注册竞态期间。进程重启后，CIMD 所有的记录仅由匹配的发现机制获取和刷新。托管记录会直接返回，而不会调用 CIMD；如果发现所有者不可用或无法解析发现所有者，发现所有的记录会以故障关闭方式失败。服务器拥有的 `clientCredentialsScopes` 永远不会从文档中读取，并且会在刷新期间被准确保留
 
+刷新会按当前文档中的内容存储由文档管理的字段。如果文档不再包含某个字段，例如 `client_name`、`contacts`、`jwks`、`jwks_uri`、`post_logout_redirect_uris` 或 `dpop_bound_access_tokens`，刷新会清除其存储值。因此，客户端从文档中移除的密钥或注销后重定向 URI 会在下次刷新后失效。如果注册时会为字段填入默认值，刷新时也会填入默认值。省略的 `token_endpoint_auth_method` 为 `none`，省略的 `grant_types` 为 `authorization_code`，当授权类型包含 `authorization_code` 时，省略的 `response_types` 为 `code`，否则将被清除。
+
+文档省略某些字段时，刷新会保留已存储的值。文档省略 `subject_type` 时，会保留其存储值，因为更改它会让每位用户对该客户端的 `sub` 发生变化。如果文档明确指定另一个 `subject_type`，仍会更新该值。`disabled`、`skipConsent`、`enableEndSession`、`requirePKCE` 和 `clientCredentialsScopes` 等服务器管理的设置始终不会从文档读取，刷新会保留这些设置。
+
 有效文档遵循共享缓存语义。`s-maxage` 优先于 `max-age` 和 `Expires`；验证器支持条件重新验证。`Cache-Control: no-store`、`private` 和 `Vary: *` 会阻止缓存插入。只有当请求针对现有的已验证条目发送了 `If-None-Match` 或 `If-Modified-Since` 时，才会接受 `304`。修改后的响应必须严格为 `200`
 
-元数据获取调度器独立于 HTTP 新鲜度。新鲜缓存命中以及加入同一客户端获取操作的并发调用不会消耗预算。每次新获取开始时都会消耗其并发预算和滚动窗口预算，超出预算的工作会被拒绝，而不是排队。成功获取会清除该客户端的节流记录，因此，无法缓存或立即过期的响应可以再次获取，同时仍受来源和全局预算限制。失败的获取会保留 `minimumFetchInterval` 退避时间。元数据缓存、客户端节流记录和来源预算记录的数量都受 `maxCacheEntries` 限制。调度器只会逐出非活动记录；如果所有记录仍在保护有效间隔、滚动窗口或获取操作，则新客户端或来源会以故障关闭方式失败。
+元数据获取调度器独立于 HTTP 新鲜度。新鲜缓存命中以及加入同一客户端获取操作的并发调用不会消耗预算。每次新获取开始时都会消耗其并发预算和滚动窗口预算，超出预算的工作会被拒绝，而不是排队。成功获取会清除该客户端的节流记录，因此，无法缓存或立即过期的响应可以再次获取，同时仍受来源和全局预算限制。失败的获取会保留 `minimumFetchInterval` 退避时间。调用方成功获取文档却未能保存时，也会保留退避时间，并从缓存中移除该文档，以便下次请求重新获取。元数据缓存、客户端节流记录和来源预算记录的数量都受 `maxCacheEntries` 限制。调度器只会逐出非活动记录；如果所有记录仍在保护有效间隔、滚动窗口或获取操作，则新客户端或来源会以故障关闭方式失败。
 
-刷新仍然采用故障关闭策略。网络、验证或持久化失败会保留之前的数据库／缓存状态，但会拒绝当前 OAuth 请求。`onClientRefreshed` 会接收 `previousClient`；操作员可以比较安全敏感的元数据，并选择是否撤销授权、令牌或同意
+可以缓存的文档会在通过验证后立即缓存，然后才保存。发起获取的调用方和每个共享该获取操作的调用方，都会使用自己的上下文各自保存文档，且无需等待其他调用方保存。只要还没有任何一次保存成功，命中缓存的调用方也会保存文档，以免某个调用方在保存过程中退出，导致旧的客户端记录在整个缓存有效期内继续使用。各调用方的保存没有先后顺序保证。如果较早的保存操作在较新的文档保存之后完成，下一次命中缓存时会再次保存较新的文档。这些保存操作更新已有客户端时都将运行 `onClientRefreshed`。一旦有一次保存成功，已有存储记录的调用方命中缓存时会直接返回该记录。
+
+共享其他调用方获取操作的调用方至多等待 10 秒。届时若获取尚未完成，调用方会丢弃该操作。每当有新的获取开始时，已运行 10 秒的获取同样会被丢弃。这样可以防止永不结束的获取让其他客户端一直遇到并发上限，或让其节流记录占满 `maxCacheEntries`。通常，被丢弃的获取既不缓存也不保存文档，其失败也不会报告给调用方。唯一的例外是运行 10 秒后被丢弃的获取在该客户端的任何较新获取开始前完成。此时该文档仍是最新版本，因此会像正常获取一样保存，并在响应允许时缓存。除此之外，发起已丢弃获取的调用方会在获取完成时重新解析客户端。共享获取的调用方会在获取完成或自身的 10 秒等待结束时重新解析，以先发生的为准。重新解析时，调用方会保存较新的获取操作缓存的最新文档。如果没有该文档，调用方会再等待最多 10 秒来共享较新的获取，或者在相同限制下发起新的获取。如果没有空余的并发名额，即使被丢弃的获取成功，新获取也会以 `temporarily_unavailable` 失败。
+
+除非下一节说明的 `metadataStaleIfError` 适用，否则刷新失败时会拒绝请求。网络或验证失败会保留先前的数据库和缓存状态。持久化失败会保留数据库状态，并从缓存中移除未能保存的文档。这些失败均会拒绝当前 OAuth 请求。`onClientRefreshed` 会接收 `previousClient`，运维人员可比较安全敏感的元数据，并决定是否撤销授权、令牌或同意。
+
+### 暂时性刷新失败 [#transient-refresh-failures]
+
+默认情况下，刷新失败会拒绝请求，因此客户端的元数据主机暂时不可用时，其用户无法登录。CIMD draft-03 §6.1 规定，暂时性故障不应使客户端已建立的信任失效。设置 `metadataStaleIfError` 后，可以在此类故障期间继续使用已存储的客户端。该选项基于 RFC 5861 §4 的 stale-if-error：
+
+```ts title="auth.ts"
+cimd({
+  fetchClientMetadataResource,
+  metadataStaleIfError: "6h",
+});
+```
+
+如果从该客户端的 `updatedAt` 起经过的时间未超过 `metadataStaleIfError`，且刷新遇到以下暂时性故障，Better Auth 会原样返回已存储的客户端并记录警告：
+
+* 插件的 5 秒获取超时，且传输层确认请求已经到达主机。Node 传输层会提供此信息。自定义传输层仅应在 DNS 解析后以 `code` 为 `ERR_CIMD_REQUEST_ABORTED` 的错误拒绝请求。其他客户端的查询可能占用共享解析资源，DNS 解析期间超时并不能说明目标主机不可用。
+* HTTP 500、502、503 或 504。
+* 连接失败，且错误本身或其 `cause` 链中的错误码为 `EAI_AGAIN`、`ECONNRESET`、`ECONNREFUSED`、`ETIMEDOUT`、`EHOSTUNREACH`、`ENETUNREACH`、`EPIPE`、`UND_ERR_CONNECT_TIMEOUT`、`UND_ERR_HEADERS_TIMEOUT`、`UND_ERR_BODY_TIMEOUT` 或 `UND_ERR_SOCKET`。如果运行时的 `fetch` 错误不带错误码，则只认超时和上述四个状态码。
+
+只有刷新成功才会更新 `updatedAt`。管理操作（例如设置 `client_credentials_scopes`）不会更新它，因此无法延长此窗口。在继续使用已存储的客户端时，Better Auth 每分钟最多获取文档一次。文档的缓存指令（包括 `no-store`）不适用，因为存储的客户端属于注册记录。
+
+触发 `metadataFetchPolicy` 限制或 Node 传输层的 DNS 查询上限时，如果存储记录仍在配置的有效时长内，且该客户端在过去五分钟内遇到过暂时性故障，也可使用存储的客户端。否则返回 `temporarily_unavailable`。
+
+其他失败会拒绝请求。终止性失败还会使当前实例停止使用存储的客户端，直到刷新成功，因此文档所有者可以通过删除文档撤销客户端。已获取的文档被拒绝（其他状态码、重定向或文档无效）、OAuth 提供者拒绝保存刷新的文档，或 `client_id` URL 被拒绝时，均属于终止性失败。其他传输错误（如 `ENOTFOUND`）会拒绝当前请求，但不会停止后续使用存储的客户端。
+
+<Callout type="warn">
+  使用存储的客户端期间，文档中的变更（例如新重定向 URI、新密钥或域名所有者变更）不会反映在客户端记录中。终止性失败记录在内存中，其他实例或重启后的实例仍可能使用存储的客户端。请选用足以覆盖预期故障的最短时长。
+</Callout>
+
+对于带有 `jwks_uri` 的 `private_key_jwt` 客户端，该选项可在暂时性故障期间延长已有的十分钟密钥缓存回退窗口。密钥使用时长从上次成功获取密钥时起算。较短的设置会保留原有窗口。密钥仅缓存在内存中，因此重启后必须重新获取密钥，客户端才能进行身份验证。参见[私钥 JWT](/docs/plugins/oauth-provider/clients#private-key-jwt)。
 
 ## 安全边界
 
@@ -231,4 +319,5 @@ oauthProvider({
 
 * [OAuth Provider 插件](./oauth-provider)
 * [IETF Client ID Metadata Document draft-02](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-client-id-metadata-document-02)
+* [IETF Client ID Metadata Document draft-03](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-client-id-metadata-document-03)
 * [MCP 授权规范：draft-00 CIMD 配置文件](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/client-registration#client-id-metadata-documents)

@@ -53,9 +53,15 @@ export const GET = async (req: Request) => {
 
 质询内容取决于请求是否携带令牌。请求携带的令牌未通过验证（例如令牌已过期或撤销）时，Bearer 质询会包含 `error="invalid_token"` 和 `error_description`（[RFC 6750 §3.1](https://datatracker.ietf.org/doc/html/rfc6750#section-3.1)），让客户端知道需要替换令牌。请求完全没有凭据时，质询不含错误代码，让客户端知道需要先进行授权。如果你的代码拒绝了请求携带的令牌，请抛出状态为 `UNAUTHORIZED` 且带有 `error: "invalid_token"` 的 `APIError`，即可返回相同质询。
 
-如上例所示，将失败的请求作为 `request` 传入。客户端使用 `DPoP` scheme 发送令牌时，每个 401 都会返回 `DPoP` 质询，包括令牌过期或已撤销的情况（[RFC 9449 §7.2](https://datatracker.ietf.org/doc/html/rfc9449#section-7.2)）。只支持 DPoP 的客户端可能不会处理 `Bearer` 质询。使用 `Basic` 等其他 scheme，或未指定 scheme 发送令牌的请求，会收到 `Bearer` 质询，因此客户端仍能找到你的受保护资源元数据。未提供 `request` 时，只有无效 proof 等 DPoP 特定错误会返回 `DPoP` 质询。`DPoP` 质询会在 `algs` 中列出可接受的 proof 算法，并且不包含 `resource_metadata`。如果框架没有 `Request`，请改为传入 `{ authorizationHeader }`。
+如上例所示，将失败的请求作为 `request` 传入。401 返回的质询取决于客户端使用的令牌 scheme：
 
-提供 `request` 时，使用 `DPoP` scheme 的请求若因 scope 不足而返回 403，也会收到 `DPoP` 质询，例如 `DPoP error="insufficient_scope", scope="files:write", algs="ES256"`（[RFC 9449 §7.1](https://datatracker.ietf.org/doc/html/rfc9449#section-7.1)）。其中的 `scope` 与 Bearer 质询一样会列出缺失的 scope，让客户端知道重新授权时需要申请哪些 scope。
+* 使用 `DPoP` scheme 的请求在遇到任何 401 时都会收到 `DPoP` 质询，包括令牌过期或已撤销的情况（[RFC 9449 §7.2](https://datatracker.ietf.org/doc/html/rfc9449#section-7.2)）。只支持 DPoP 的客户端可能不会处理 `Bearer` 质询。
+* 使用 `Bearer` scheme 的请求会收到 `Bearer` 质询。对于无效 proof 等 DPoP 特定错误，则会收到 `DPoP` 质询。
+* 使用 `Basic` 等其他 scheme，或未指定 scheme 发送令牌的请求，会收到 `Bearer` 质询，因此客户端仍能找到你的受保护资源元数据。
+
+未提供 `request` 时，只有 DPoP 特定错误会返回 `DPoP` 质询。`DPoP` 质询会在 `algs` 中列出可接受的 proof 算法，且不包含 `resource_metadata`。如果框架没有 `Request`，请改为传入 `{ authorizationHeader }`。
+
+提供 `request` 时，使用 `DPoP` scheme 的请求若因 scope 不足而返回 403，也会收到 `DPoP` 质询，例如 `DPoP error="insufficient_scope", scope="files:write", error_description="access token is missing required scope: files:write", algs="ES256"`（[RFC 9449 §7.1](https://datatracker.ietf.org/doc/html/rfc9449#section-7.1)）。其中的 `scope` 与 Bearer 质询一样会列出缺失的 scope，让客户端知道重新授权时需要申请哪些 scope。
 
 由于 `WWW-Authenticate` 不是 [CORS 安全列表响应头](https://fetch.spec.whatwg.org/#cors-safelisted-response-header-name)，浏览器会对跨源脚本隐藏它，除非响应在 `Access-Control-Expose-Headers` 中列出该请求头。返回的 `headers` 会包含 `Access-Control-Expose-Headers: WWW-Authenticate`，以便其他来源的浏览器客户端读取 `resource_metadata`、`scope` 和 `algs`。你的 CORS 层还必须为 401 和 403 响应设置 `Access-Control-Allow-Origin`。如果 CORS 层自行设置了 `Access-Control-Expose-Headers`，请将 `WWW-Authenticate` 加入列表，因为 CORS 层可能会覆盖质询中的值。
 
@@ -82,7 +88,7 @@ export const serverClient = createAuthClient({
 使用动态 `baseURL` 时，只有每个请求到达后才能确定 base URL，因此依赖它的默认值为空。请显式传入 `issuer`、`jwksUrl` 和 `audience`。
 
 <Callout type="warn">
-  请勿依赖默认 audience。它是认证服务器的 URL，而不是 API 的标识符；同时也是 [JWT 插件](/docs/plugins/jwt#oauth-provider-mode)会话 JWT 的默认 `aud`。使用默认值时，已登录用户的会话 JWT 可能会被当作访问令牌接受。请将 `audience` 设为 API 的资源标识符，并添加 `typ: "at+jwt"` 和 `requiredClaims: ["azp"]`。
+  请勿依赖默认 audience。它是认证服务器的 URL，而不是 API 的标识符；同时也是 [JWT 插件](/docs/plugins/jwt#oauth-provider-mode)会话 JWT 的默认 `aud`。使用默认值时，已登录用户的会话 JWT 可能会被当作访问令牌接受。请将 `audience` 设为 API 的资源标识符，并添加 `typ: "at+jwt"` 和 `requiredClaims: ["azp"]`。[MCP 授权规范](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization#token-handling)要求 MCP 服务器验证令牌是否签发给自身，因此 MCP 服务器不应使用默认 audience。
 </Callout>
 
 ```ts title="api/posts.ts"
@@ -115,6 +121,8 @@ export const POST = async (req: Request) => {
 如果每个 JWT 访问令牌都因 401 `invalid access token` 错误而失败，请检查 `issuer` 是否与令牌的 `iss` 声明匹配，以及 `audience` 是否与其 `aud` 声明匹配。提供者会将客户端申请的 `resource`（如 `https://api.example.com`）放入 `aud`。
 
 若要让路由只接受 bearer 令牌，请使用 `verifyBearerToken`。它接收原始令牌字符串，并会拒绝绑定了 DPoP 的令牌。
+
+签名密钥会缓存五分钟。之后若重新获取失败或超时，距上次成功获取不到十分钟的密钥集仍可验证指定了集合内密钥或未指定密钥的令牌，因此认证服务器响应缓慢或不可达时，有效令牌也能继续使用。发行者已轮换掉的密钥在上次成功获取后的十分钟内仍可能通过验证。如果没有缓存的密钥集，例如冷启动或使用不缓存密钥的自定义 `jwt.adapter.getJwks`，或者令牌指定了集合中没有的密钥，重新获取失败仍会报告错误。这些时间窗口由本地决定，不受密钥集的 `Cache-Control` 头影响。
 
 <Callout type="warn">
   对于绑定了 DPoP 的令牌：
@@ -151,7 +159,7 @@ const replayStore = createDpopReplayStore(await auth.$context);
 2. 将其[关联到资源](#introspection)。
 3. 将客户端凭据作为 `remoteVerify` 传入。
 
-设置 `remoteVerify` 后，每个令牌都会在本地 JWT 检查后进行核查。核查也会确认会话仍处于活跃状态。`typ` 检查需要读取 JWT 请求头，而核查结果不包含该信息，因此只有本地检查会应用此规则。设置 `force: true` 可跳过本地检查，包括 `typ`。只有包含 `azp` 的 JWT 才会被核查为活跃，因此即使设置 `force: true`，会话 JWT 仍会失败。
+设置 `remoteVerify` 后，每个令牌都会在本地 JWT 检查后进行核查。核查也会确认会话仍处于活跃状态。`typ` 检查需要读取 JWT 请求头，而核查结果不包含该信息，因此在 1.7 中只有本地检查会应用此规则。设置 `force: true` 可跳过本地检查，包括 `typ`。只有包含 `azp` 的 JWT 才会被核查为活跃，因此即使设置 `force: true`，会话 JWT 仍会失败。1.7 的令牌核查未检查 `typ`，也无法区分所有使用同一组密钥签名的应用 JWT。请保留本地检查并省略 `force`，确保检查 `typ: "at+jwt"`。参见 [JWT 插件](/docs/plugins/jwt#oauth-provider-mode)。1.8 已修复这一问题：令牌核查和 UserInfo 要求 `typ: "at+jwt"`，未设置 `jwksUrl` 的 `requireMcpAuth` 也有此要求。从 1.8 开始，`force: true` 仅跳过资源服务器的本地检查，令牌核查仍会验证原始 JWT 头。
 
 ```ts title="api/posts.ts"
 const payload = await verifyAccessTokenRequest(requestToResourceInput(req), {
@@ -185,7 +193,7 @@ const payload = await verifyAccessTokenRequest(requestToResourceInput(req), {
 
 若要配置第二种情况，请[将 API 注册为资源](/docs/plugins/oauth-provider/tokens#resources)，并将客户端关联到该资源。其他调用方会收到 `{ active: false }`，与未知或过期令牌的响应相同。只有申请了刷新令牌的客户端可以核查该令牌。
 
-会话结束后，绑定到该会话的访问令牌会被核查为非活跃状态。会话被删除时（例如退出登录），Better Auth 也会撤销其中不含 `offline_access` 的刷新令牌。刷新令牌在刷新操作缩减 scope 后也可能失去 `offline_access`。其他刷新令牌在会话结束后仍保持活跃，直到过期或撤销；其响应不会包含 `sid`。
+会话结束后，绑定到该会话的访问令牌会被核查为非活跃状态。在会话中签发且不含 `offline_access` 的刷新令牌也与该会话绑定。会话过期或被删除后，令牌核查会将其报告为非活跃状态，Better Auth 会在退出登录时撤销它。通过设备授权许可签发的令牌不绑定会话。刷新操作缩减 scope 后，刷新令牌可能失去 `offline_access`。含有 `offline_access` 的刷新令牌在会话结束后仍保持活跃，直至过期或被撤销，且核查响应不包含 `sid`。
 
 对于访问令牌，[核查响应](https://datatracker.ietf.org/doc/html/rfc7662#section-2.2)包含扩展访问令牌声明、`customAccessTokenClaims`、按资源配置的 `customClaims`，以及服务器保留的声明（如 `iss`、`sub`、`aud`、`scope`）。JWT 访问令牌会返回签发时签名的声明；不透明访问令牌会在核查时重新计算声明。因此，仅 JWT 访问令牌会包含逐次签发的声明和依赖授权许可类型的声明。刷新令牌响应不会包含 `aud`、扩展声明、`customAccessTokenClaims` 或按资源配置的 `customClaims`。请参阅[声明优先级](/docs/plugins/oauth-provider/reference#claim-precedence)。
 

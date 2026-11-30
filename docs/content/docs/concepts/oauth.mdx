@@ -408,6 +408,8 @@ export const auth = betterAuth({
 });
 ```
 
+<span id="handling-providers-without-email" />
+
 ## 处理不提供邮箱的提供商
 
 Better Auth 目前要求每条用户记录都必须有电子邮件地址。大多数提供商会在使用 `email` scope 时返回邮箱，但有些提供商在合法情况下可能不会返回。当这种情况发生时，OAuth 流程会失败并报 `error=email_not_found`（而对于 Generic OAuth 插件则是 `error=email_is_missing`）。
@@ -420,6 +422,7 @@ Better Auth 目前要求每条用户记录都必须有电子邮件地址。大�
 | Discord            | 仅手机号账户；未授予 `email` scope                                                                                                                           | `profile.id`（snowflake）                    | 可靠（专用的 `verified` 字段）                                                                                                                               |
 | Facebook           | 即使已授予 `email` 权限，账户中也没有有效邮箱                                                                                                         | `profile.id`（应用范围内）                   | 未知：Graph API 不提供针对单个邮箱的验证标志                                                                                                           |
 | GitHub             | 用户将邮箱设为私密；GitHub App 缺少 “Email addresses” 权限                                                                                         | `profile.id`（数字）                      | 可靠                                                                                                                                                            |
+| Kakao | 未请求 `account_email`、应用未启用该范围，或用户未授予该范围 | `profile.id`（数字） | 可靠 |
 | LinkedIn           | 会员没有已确认的邮箱；未授予 `email` scope                                                                                                              | `profile.sub`（每个应用成对）            | 存在时可靠                                                                                                                                               |
 | Microsoft Entra ID | 托管用户没有 `mail` 属性，除非将 `email` 配置为[可选声明](https://learn.microsoft.com/en-us/entra/identity-platform/optional-claims) | `profile.oid`（在 `profile.tid` 内稳定） | **不可信**：Microsoft [明确警告](https://learn.microsoft.com/en-us/entra/identity-platform/id-token-claims-reference)不要将其用于授权 |
 | Roblox             | 默认 Roblox 资料流程不会返回邮箱；Better Auth 会根据 `profile.sub` 创建不可路由的占位邮箱                                              | `profile.sub`（Roblox 用户 ID）              | 对默认资料流程未知                                                                                                                                |
@@ -658,6 +661,8 @@ export const auth = betterAuth({
   并允许这些字段作为输入。无状态身份验证配置同样适用此规则。
 </Callout>
 
+<span id="server-owned-fields-and-authorization-claims" />
+
 #### 服务器拥有的字段与授权声明
 
 将角色、封禁状态、内部标记和组织成员身份等安全敏感字段设置为 `input: false`。不要仅为了让 `mapProfileToUser` 持久化提供商声明就启用输入，因为同一设置也会允许通用注册和用户更新请求提供该字段。
@@ -667,6 +672,60 @@ export const auth = betterAuth({
 如果提供商声明决定了谁可以登录，请在 Better Auth 完成 OAuth 登录之前执行该策略。不要等到登录完成后再检查，因为 Better Auth 可能已经签发了有效会话。提供商存在专用选项时，优先使用该选项，例如 Google 提供商用于限制 Google Workspace 域名的 [`hd` 选项](/docs/authentication/google#将登录限制为-google-workspace)。对于调用 [`getUserInfo`](/docs/concepts/oauth#getuserinfo) 的流程，可以通过自定义实现验证提供商响应，并在策略验证失败时返回 `null`。对于不调用 `getUserInfo` 的独立登录路径，也要配置等效的强制执行逻辑。
 
 如果还需要存储经过验证的声明，请将字段保持为 `input: false`，并使用应用程序的数据库层写入该字段。仅当静态值适用于通过该身份验证配置创建的每个用户时，才使用 `defaultValue`；不要将其用于存储从提供商个人资料中派生的值。
+
+### getAccountFields
+
+使用 `getAccountFields` 可以在提供商账户上存储自定义值，例如提供商返回的邮箱地址或用户登录时所在的租户。请在 `account.additionalFields` 中为每个值添加一列，再通过钩子返回这些值。添加字段后，运行 `npx auth@latest migrate`。
+
+```ts title="auth.ts"
+import { betterAuth } from "better-auth";
+
+export const auth = betterAuth({
+  // Other configurations...
+  account: {
+    additionalFields: {
+      providerEmail: {
+        type: "string",
+        required: false,
+      },
+    },
+  },
+  socialProviders: {
+    google: {
+      clientId: "YOUR_GOOGLE_CLIENT_ID",
+      clientSecret: "YOUR_GOOGLE_CLIENT_SECRET",
+      getAccountFields: async (tokens, userInfo) => {
+        return {
+          providerEmail: userInfo.email,
+        };
+      },
+    },
+  },
+});
+```
+
+该钩子接收提供商的令牌和规范化后的用户信息。配置此钩子后，Better Auth 会在验证提供商响应后调用它。未设置 `getAccountFields` 的提供商沿用原有行为。
+
+Better Auth 会在创建和更新账户时写入返回值：
+
+* 新用户登录，或现有用户首次使用某个提供商登录。
+* 已登录的用户关联该提供商。
+* 已关联的用户再次登录或重新关联。登录时，只有当 [`updateAccountOnSignIn`](/docs/reference/options#updateaccountonsignin) 不为 `false` 时，Better Auth 才会更新这些值。
+
+重定向流程以及使用 ID 令牌的登录和关联均适用。使用 ID 令牌时，`tokens` 参数只包含客户端发送的内容，即 `idToken`，以及客户端同时提供的 `accessToken` 和 `refreshToken`。通过 One Tap 和 OAuth Proxy 插件登录时不会调用此钩子。
+
+Better Auth 会忽略以下返回值：
+
+* 未在 `account.additionalFields` 或插件中声明的键。
+* 标记为 `input: false` 的字段。
+* 值为 `undefined` 的字段。已存储的值保持不变。
+* Better Auth 自有的账户列：`id`、`userId`、`providerId`、`accountId`、`accessToken`、`refreshToken`、`idToken`、`accessTokenExpiresAt`、`refreshTokenExpiresAt`、`scope`、`password`、`createdAt` 和 `updatedAt`。返回值无法重新绑定账户或替换其令牌。
+
+整个结果返回 `null` 时不会写入任何值。如果某个键的值为 `null`，则以 `null` 替换已存储的值。
+
+返回值会经过字段的 `validator.input` 和 `transform.input`。即使 `updateAccountOnSignIn` 为 `false` 且不存储该值，验证失败仍会以验证错误中止登录或关联。在重定向流程中，用户会到达你配置的错误 URL，并附带 `error=VALIDATION_ERROR`。
+
+Better Auth 与处理 `mapProfileToUser` 的返回值一样，将这些返回值视为提供商输入。对于角色或内部标志等安全敏感字段，请保持 `input: false`，防止提供商声明设置这些字段。请勿将未经验证的提供商声明复制到应用用于授权的可信字段中。参见[服务器拥有的字段与授权声明](/docs/concepts/oauth#server-owned-fields-and-authorization-claims)。
 
 ### refreshAccessToken
 

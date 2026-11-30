@@ -77,9 +77,13 @@ description: OAuth Provider 选项、端点、错误、速率限制、扩展和�
 
 客户端可以申请的 scope。不包含 `openid` 时，提供者仅作为 OAuth 提供者运行。默认值为 `["openid", "profile", "email", "offline_access"]`。请参阅[scope](/docs/plugins/oauth-provider/tokens#scopes)。
 
-`advertisedMetadata` <span className="opacity-70">`{ scopes_supported?, claims_supported? }`</span>
+`requireOpenId` <span className="opacity-70">`boolean`</span>
 
-覆盖发现文档中公开的内容。每个 `scopes_supported` 值都必须包含在 `scopes` 中。请参阅[发现元数据](/docs/plugins/oauth-provider/openid-connect#discovery-metadata)。
+要求发往 `/oauth2/authorize` 的每个请求都包含 `openid` scope，以便提供者在此端点仅处理 OpenID Connect 请求。客户端和 `redirect_uri` 验证通过后，未携带 `openid` 或完全没有 `scope` 的请求会重定向到客户端的 `redirect_uri`，并返回 `invalid_scope`。该选项不适用于发往 `/device/code` 的设备授权请求。默认值为 `false`，此时没有 `openid` 的请求按普通 OAuth 处理，而没有 `scope` 的请求回退到客户端注册的 `scopes`，未注册时则使用提供者的 `scopes`。`scopes` 必须包含 `openid`，否则插件启动会失败。
+
+`advertisedMetadata` <span className="opacity-70">`{ scopes_supported?, claims_supported?, token_endpoint_auth_methods_supported? }`</span>
+
+覆盖两份发现文档公开的内容，可以添加或隐藏值。每个 `scopes_supported` 值都必须包含在 `scopes` 中。`token_endpoint_auth_methods_supported` 在两份发现文档中准确列出配置的方式，每种方式都必须得到服务器支持（`none`、内置的机密客户端认证方式、通过 `extensions` 添加的方式，或配套插件调用 `extendOAuthProvider` 添加的方式）。列表为空或有重复项时，插件启动会失败。存在不支持的方式时，构建发现元数据会抛出错误，因为配套插件会在创建提供者后才注册方式。未设置时，若 `allowUnauthenticatedClientRegistration` 为 `true`，或某个扩展（例如 [CIMD 插件](/docs/plugins/cimd)）提供客户端发现，则会列出 `none`。这些选项仅控制发现文档公开的内容。令牌端点接受的客户端和 `/oauth2/register` 的访问权限保持原有行为。请参阅[发现元数据](/docs/plugins/oauth-provider/openid-connect#discovery-metadata)。
 
 `customAccessTokenClaims` <span className="opacity-70">`(info) => Awaitable<Record<string, any>>`</span>
 
@@ -171,6 +175,10 @@ token 端点接受的授权许可。`refresh_token` 需要 `authorization_code`�
 
 `private_key_jwt` 断言的最大有效期，单位为秒。默认值为 `300`。请参阅[私钥 JWT](/docs/plugins/oauth-provider/clients#private-key-jwt)。
 
+`assertionClockTolerance` <span className="opacity-70">`number`</span>
+
+`private_key_jwt` 断言的 `nbf`、`exp` 和 `iat` 允许的时钟偏差，单位为秒。默认值为 `0`，即不允许偏差。超过 `60` 的值按 `60` 处理，负数或非有限值按 `0` 处理。请参阅[私钥 JWT](/docs/plugins/oauth-provider/clients#private-key-jwt)。
+
 `allowClientKeyRotation` <span className="opacity-70">`boolean`</span>
 
 启用 `POST /oauth2/client/rotate-keys`。使用 memory adapter 或设置 `advanced.database.generateId: "serial"` 时，服务器启动会失败，因为两者都无法确保断言只能使用一次。默认值为 `false`。请参阅[轮换客户端密钥](/docs/plugins/oauth-provider/clients#rotating-client-keys)。
@@ -184,6 +192,10 @@ token 端点接受的授权许可。`refresh_token` 需要 `authorization_code`�
 `resourceSeedMode` <span className="opacity-70">`"insertOnly" | "merge" | "overwrite"`</span>
 
 写入时如何处理现有记录：跳过、仅更新已配置字段，或替换记录。默认值为 `"insertOnly"`。
+
+`resourceSeedScope` <span className="opacity-70">`"adapter" | "process"`</span>
+
+记录已写入的初始数据条目的时长。`"adapter"`（默认值）按数据库适配器记录。`"process"` 在进程的生命周期内记录每个已写入的条目，适用于按请求创建 Better Auth 实例的应用，例如 Cloudflare Workers 上的应用。只有进程中的每个实例都使用同一个数据库时，才使用 `"process"`。
 
 `enforcePerClientResources` <span className="opacity-70">`boolean`</span>
 
@@ -342,17 +354,27 @@ DPoP proof 验证。`proofMaxAgeSeconds` 默认值为 `300`，`signingAlgorithms
 
 错误采用 [RFC 6749 §5.2](https://datatracker.ietf.org/doc/html/rfc6749#section-5.2) 格式。内置授权许可会先验证客户端，再查找授权许可，因此未知的 `client_id` 会返回 `invalid_client`，而不是 `invalid_grant`。
 
-每个用于验证客户端或访问令牌的端点在返回 401 时，都会携带 `WWW-Authenticate` 质询，符合 [RFC 9110 §15.5.2](https://www.rfc-editor.org/rfc/rfc9110#section-15.5.2) 的要求。端点以 401 返回的客户端身份验证失败会携带 `Basic` 质询。如果客户端发送了使用其他 scheme 的 `Authorization` 请求头，质询会改为指定该 scheme。关闭 `allowUnauthenticatedClientRegistration` 时，不带会话或初始访问令牌的客户端注册请求会返回带有裸 `Bearer` 质询的 401。
+每个用于验证客户端或访问令牌的端点在返回 401 时，都会携带 `WWW-Authenticate` 质询，符合 [RFC 9110 §15.5.2](https://www.rfc-editor.org/rfc/rfc9110#section-15.5.2) 的要求。端点以 401 返回的客户端身份验证失败会携带 `WWW-Authenticate: Basic realm="oauth"`（[RFC 7617 §2](https://www.rfc-editor.org/rfc/rfc7617#section-2)）。如果客户端发送了使用其他 scheme 的 `Authorization` 请求头，质询会改为指定该 scheme。关闭 `allowUnauthenticatedClientRegistration` 时，不带会话或初始访问令牌的客户端注册请求会返回带有裸 `Bearer` 质询的 401。
 
-按照 [RFC 6749 §5.2](https://datatracker.ietf.org/doc/html/rfc6749#section-5.2)，token 端点的大多数客户端身份验证失败会返回不带质询的 400。如果客户端通过 `Authorization` 请求头进行身份验证，端点会返回带质询的 401；签名或声明验证失败的 `private_key_jwt` 断言等其他部分错误也会返回此响应。
+按照 [RFC 6749 §5.2](https://datatracker.ietf.org/doc/html/rfc6749#section-5.2)，token 端点的大多数客户端身份验证失败会返回不带质询的 400。如果客户端通过 `Authorization` 请求头进行身份验证，端点会返回带质询的 401。已注册客户端的 `private_key_jwt` 断言未通过 JWT 库的签名、发行者、主体、受众、过期时间或生效时间验证时，也会返回带质询的 401。其他断言失败仍返回不带质询的 400，例如不支持的 `client_assertion_type` 或签名算法、格式错误的断言、与断言不匹配的 `client_id`、客户端未知或已禁用或未注册 `private_key_jwt`、客户端密钥缺失或无法获取、缺少 `exp`、`iat` 早于 `assertionMaxLifetime` 允许的范围、`exp` 超出 `assertionMaxLifetime` 允许的范围、缺少 `jti` 或重复使用 `jti`。`iat` 和 `exp` 的限制都额外允许 `assertionClockTolerance` 秒的时钟偏差。上述情况都返回 `invalid_client` 错误代码。
 
 响应还会在 `Access-Control-Expose-Headers` 中列出 `WWW-Authenticate`，以便来自其他来源的浏览器客户端读取质询。hook 已公开的其他名称仍会保留在列表中。
+
+结束会话端点使用 `id_token_hint` 进行认证。虽然 [RFC 9110 §15.5.2](https://www.rfc-editor.org/rfc/rfc9110#section-15.5.2) 规定 401 响应必须携带质询，但该端点的 401 响应不带 `WWW-Authenticate`。客户端未启用结束会话功能时，端点返回 401 `invalid_client`。提示无效且不适用浏览器确认时，端点返回 401 `invalid_token`。请参阅 [RP 发起的注销](/docs/plugins/oauth-provider/openid-connect#rp-initiated-logout)。
+
+token 端点根据授权许可处理缺少客户端凭据的请求：
+
+* 未提供客户端身份时返回 `invalid_request`。客户端身份可以来自表单中的 `client_id`、`Authorization` 请求头或 `private_key_jwt` 断言。
+* 对于 `client_credentials` 和 `refresh_token` 授权许可，指定了机密客户端但未发送密钥的请求会返回 `invalid_client`。为 `private_key_jwt` 注册的客户端未发送有效断言时也会收到相同错误。有效断言可代替密钥验证客户端身份。
+* 对于 `authorization_code` 授权许可，请求包含 `client_id`，但没有密钥、客户端断言或 `code_verifier` 时，返回 `invalid_request`。端点会先检查是否提供了其中一项，再查找客户端。如果只发送 `code_verifier`，机密客户端未提供密钥或断言时会收到 `invalid_client`。
+
+[RFC 6749 §5.2](https://datatracker.ietf.org/doc/html/rfc6749#section-5.2) 将“未提供客户端身份验证信息”列在 `invalid_client` 下。上述 `invalid_request` 响应与该规定不同。
 
 | 错误                     | 状态 | 返回条件                                                                                                                                |
 | ------------------------ | ---- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | `invalid_request`        | 400  | 缺少必需请求字段，或字段格式错误。                                                                                                      |
 | `invalid_client`         | 400  | 客户端身份验证失败，或客户端使用的方式与其注册的 `token_endpoint_auth_method` 不同。                                                    |
-| `invalid_client`         | 401  | `client_secret_basic` 身份验证失败。响应中包含 `WWW-Authenticate: Basic` 质询。                                                         |
+| `invalid_client` | 401 | `client_secret_basic` 身份验证失败，或 `private_key_jwt` 断言未通过验证。响应携带 `WWW-Authenticate: Basic realm="oauth"`。 |
 | `invalid_grant`          | 400  | 授权码、刷新令牌或 PKCE verifier 无效、已过期，或签发给了其他客户端。                                                                    |
 | `invalid_user`           | 400  | 授权码兑换前，批准该授权码的用户已被删除。                                                                                              |
 | `unauthorized_client`    | 400  | 客户端未注册此授权许可、公有客户端使用了 `client_credentials`，或客户端未配置 `client_credentials` scope。                              |

@@ -325,7 +325,9 @@ Sentinel 通过 HTTP 请求头传递访客身份和 PoW 挑战。`sentinelHeader
 
 `sentinelHeaders: "modern"` 的服务器仍会发送 `X-PoW-Challenge` 和 `X-PoW-Reason`，并额外发送 `X-Sentinel-PoW-Challenge` 和 `X-Sentinel-PoW-Reason`，以便旧客户端读取挑战。这不会更改身份识别或 PoW 解答请求头的读取方式。`"legacy"` 服务器只会发送 `X-PoW-*`。
 
-访客 ID、PoW 挑战、PoW 原因和 PoW 解答会优先从 `X-Sentinel-*` 读取，然后回退到旧名称。身份识别请求 ID 的规则更严格：即使服务器选项为 `"legacy"`，也会优先使用 `X-Sentinel-Request-Id`。只有设置了 `X-Visitor-Id` 且未设置 `X-Sentinel-Visitor-Id` 时，才会使用 `X-Request-Id`。单独出现的 `X-Request-Id` 会被忽略。如果设置了 `X-Sentinel-Visitor-Id`，却没有 `X-Sentinel-Request-Id`，旁边的 `X-Request-Id` 也会被忽略：这表示客户端没有存储身份识别请求 ID。
+访客 ID、PoW 挑战、PoW 原因和 PoW 解答会优先从 `X-Sentinel-*` 读取，然后回退到旧名称。身份识别请求 ID 的规则更严格：即使服务器选项为 `"legacy"`，也会优先使用 `X-Sentinel-Request-Id`。只有设置了 `X-Visitor-Id` 且未设置 `X-Sentinel-Visitor-Id` 时，才会使用 `X-Request-Id`。单独出现的 `X-Request-Id` 会被忽略。如果设置了 `X-Sentinel-Visitor-Id`，却没有 `X-Sentinel-Request-Id`，同时出现的 `X-Request-Id` 也会被忽略。服务器会将该请求视为未识别。
+
+这仅适用于设置了 `sentinelHeaders: "modern"` 的客户端，因为旧客户端从不发送 `X-Sentinel-Request-Id`。当现代客户端发送 `X-Sentinel-Visitor-Id` 却未发送 `X-Sentinel-Request-Id` 时，服务器无法判断原因。通常是因为身份识别尚未成功，客户端省略了此请求头。代理或 CDN 丢弃该请求头也会产生相同的结果。如果身份识别成功后，现代客户端的请求仍缺少 `X-Sentinel-Request-Id`，请检查服务器前的所有代理和 CDN 是否都转发了该请求头。
 
 <Callout type="warn">
   Envoy 等代理经常设置或替换 `X-Request-Id`，服务器无法区分代理写入的值与旧客户端发送的值。请保持传入的 `X-Request-Id` 不变，且客户端未发送时不要自行添加。如果代理会替换此请求头，请在 `sentinelClient()` 和 `sentinelNativeClient()` 中设置 `sentinelHeaders: "modern"`。修改服务器选项无法解决此问题，转发代理生成的 ID 也不能替代客户端 ID。

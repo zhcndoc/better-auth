@@ -5,7 +5,7 @@ import {
 	getJwks,
 	stripAccessTokenAuthorizationScheme,
 } from "better-auth/oauth2";
-import type { Session, User } from "better-auth/types";
+import type { User } from "better-auth/types";
 import { APIError } from "better-call";
 import type { JWTPayload } from "jose";
 import { createLocalJWKSet, errors as joseErrors, jwtVerify } from "jose";
@@ -15,7 +15,7 @@ import {
 	isAudienceClaimAllowed,
 	isClientLinkedToAnyResource,
 } from "./resources";
-import { confirmationTokenType, decodeRefreshToken } from "./token";
+import { confirmationTokenType, decodeRefreshTokenForLookup } from "./token";
 import type {
 	ActiveAccessTokenPayload,
 	Confirmation,
@@ -26,9 +26,11 @@ import type {
 	Scope,
 } from "./types";
 import {
+	BASIC_CHALLENGE,
 	challengeHeaders,
 	destructureCredentials,
 	extractClientCredentials,
+	findActiveSessionId,
 	getAuthEndpointUrl,
 	getClient,
 	getJwksSource,
@@ -36,6 +38,7 @@ import {
 	getStoredToken,
 	isInvalidJwtError,
 	parseClientMetadata,
+	resolveRefreshTokenSession,
 	resolveSubjectIdentifier,
 	toAudienceClaim,
 	validateClientCredentials,
@@ -231,14 +234,8 @@ async function validateJwtAccessToken(
 	// token is revoked per OIDC Back-Channel Logout §2.7 even though the JWT
 	// itself is still within its TTL.
 	const sessionId = jwtPayload.sid;
-	if (sessionId) {
-		const session = await ctx.context.adapter.findOne<Session>({
-			model: "session",
-			where: [{ field: "id", value: sessionId }],
-		});
-		if (!session || session.expiresAt < new Date()) {
-			return { active: false };
-		}
+	if (sessionId && !(await findActiveSessionId(ctx, sessionId))) {
+		return { active: false };
 	}
 
 	// Return the JWT payload in introspection format
@@ -326,23 +323,13 @@ async function validateOpaqueAccessToken(
 	}
 
 	// An opaque access token bound to a session (every authorization-code token;
-	// client-credentials tokens have no sessionId) dies with that session. This
-	// mirrors the JWT path so revocation is a function of session state and does
-	// not depend solely on the `revoked` flag written by the session-delete hook.
+	// client-credentials tokens have no sessionId) dies with that session. A
+	// database that enforces the foreign key clears `sessionId` when the session
+	// row is deleted, so such a token relies on the `revoked` flag written by the
+	// session-delete hook instead.
 	const sessionId = accessToken.sessionId ?? undefined;
-	if (sessionId) {
-		const session = await ctx.context.adapter.findOne<Session>({
-			model: "session",
-			where: [
-				{
-					field: "id",
-					value: sessionId,
-				},
-			],
-		});
-		if (!session || session.expiresAt < new Date()) {
-			return inactiveAccessToken();
-		}
+	if (sessionId && !(await findActiveSessionId(ctx, sessionId))) {
+		return inactiveAccessToken();
 	}
 
 	let user: User | null | undefined;
@@ -470,20 +457,14 @@ async function validateRefreshToken(
 		};
 	}
 
-	let sessionId = refreshToken.sessionId ?? undefined;
-	if (sessionId) {
-		const session = await ctx.context.adapter.findOne<Session>({
-			model: "session",
-			where: [
-				{
-					field: "id",
-					value: sessionId,
-				},
-			],
-		});
-		if (!session || session.expiresAt < new Date()) {
-			sessionId = undefined;
-		}
+	const { sessionId, ended } = await resolveRefreshTokenSession(
+		ctx,
+		refreshToken,
+	);
+	if (ended) {
+		return {
+			active: false,
+		};
 	}
 
 	let user: User | undefined = undefined;
@@ -643,7 +624,10 @@ async function resolveIntrospectionSub(
 	const issuerClientId = (payload.client_id ?? payload.azp) as
 		| string
 		| undefined;
-	if (!issuerClientId) return payload;
+	// A `client_credentials` token names its client as the subject. A client
+	// has no pairwise identifier, so only a user subject is re-derived. This
+	// relies on client IDs and user IDs being distinct server-generated values.
+	if (!issuerClientId || payload.sub === issuerClientId) return payload;
 	const issuingClient =
 		issuerClientId === introspectingClient.clientId
 			? introspectingClient
@@ -694,7 +678,7 @@ export async function introspectEndpoint(
 				error_description: "missing required credentials",
 				error: "invalid_client",
 			},
-			challengeHeaders("Basic"),
+			challengeHeaders(BASIC_CHALLENGE),
 		);
 	}
 
@@ -746,7 +730,7 @@ export async function introspectEndpoint(
 
 		if (token_type_hint === undefined || token_type_hint === "refresh_token") {
 			try {
-				const refreshToken = await decodeRefreshToken(opts, token);
+				const refreshToken = await decodeRefreshTokenForLookup(opts, token);
 				const payload = await validateRefreshToken(
 					ctx,
 					opts,

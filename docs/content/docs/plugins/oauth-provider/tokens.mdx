@@ -18,6 +18,8 @@ description: 控制提供者签发哪些令牌、面向哪些 API，以及令牌
 
 若要获取 JWT 访问令牌，请在请求中包含 `resource` 并启用 JWT 插件。令牌的 `aud` 即为该资源。如果 scope 还包含 `openid`，则 `aud` 会是一个数组，并额外包含 UserInfo 端点 URL。缺少任一条件时，访问令牌会是不透明令牌。错误代码列表见[令牌错误](/docs/plugins/oauth-provider/reference#token-errors)。
 
+省略 `resource` 的 `authorization_code` 请求使用绑定到授权码的资源，刷新请求则使用刷新令牌中存储的资源。如果未指定或绑定资源（包括省略 `resource` 的 `client_credentials` 请求），访问令牌将是不含 `aud` 声明的不透明令牌，且提供者不会应用默认资源。[RFC 8707 §2.1](https://datatracker.ietf.org/doc/html/rfc8707#section-2.1) 规定，授权请求省略 `resource` 时，提供者可以按无特定资源处理、使用默认资源，或返回 `invalid_target`。Better Auth 按无资源处理。设置了 `audience` 的资源服务器会拒绝生成的令牌。
+
 ## Scopes
 
 若要控制客户端可以申请哪些 scope，请设置 `scopes`。默认值为 `["openid", "profile", "email", "offline_access"]`。只有该列表包含 `openid` 时，提供者才会作为 OpenID 提供者运行。
@@ -76,9 +78,13 @@ oauthProvider({
 
 配置的资源会在启动时写入 `oauthResource` 表。请设置 `resourceSeedMode`，以指定如何处理已存在的记录：
 
+每个实例在写入初始数据时，都会针对每个已配置的资源读取一次该表。如果按请求创建 Better Auth 实例，例如在 Cloudflare Workers 中为每个请求创建数据库客户端，每次请求都会执行这些读取。只要进程中的每个实例都使用同一个数据库，就可以设置 `resourceSeedScope: "process"`，在进程的生命周期内记录已写入的各个条目。
+
 * `insertOnly`（默认值）：只添加缺少的记录，因此通过管理端点所做的编辑会在重启后保留。
 * `merge`：添加缺少的记录，并更新配置中提供的字段。
 * `overwrite`：使用配置值替换现有记录。
+
+Each instance reads the table once per configured resource to seed it. If you build Better Auth per request, for example on Cloudflare Workers with a database client per request, those reads run on every request. Set `resourceSeedScope: "process"` to remember each seeded entry for the life of the process instead, as long as every instance in the process uses the same database.
 
 ### Manage resources at runtime
 
@@ -135,7 +141,14 @@ oauthProvider({
 
 ## Refresh tokens
 
-每次刷新都会签发新的刷新令牌，并使旧令牌失效，符合 [OAuth 2.1 §4.3.1](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-v2-1#section-4.3.1)。重用已轮换的刷新令牌会被视为重放：用户为该客户端持有的所有刷新令牌都会被撤销，其签发的不透明访问令牌也会被删除。JWT 访问令牌仍会在过期前保持有效。发生重放后，刷新请求会以 `invalid_grant` 失败，客户端必须重新发起授权请求以获取令牌。
+每次刷新都会签发新的刷新令牌，并使旧令牌失效，符合 [OAuth 2.1 §4.3.1](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-v2-1#section-4.3.1)。重用已轮换的刷新令牌会被视为重放：用户为该客户端持有的所有刷新令牌都会被撤销，其签发的不透明访问令牌也会被删除。JWT 访问令牌仍会在过期前保持有效。发生重放后，刷新请求会以 `invalid_grant` 失败，客户端必须重新发起授权请求以获取令牌。如果刷新缩减 scope 并移除了 `offline_access`，响应仍会返回新的刷新令牌，但该令牌不再具有 `offline_access`。之后用该令牌刷新时不会返回新的刷新令牌，客户端继续使用已有的刷新令牌。
+
+只要批准该授权许可的会话仍有效，刷新时就会保留该会话的 `sid`。会话过期或被删除后的行为取决于 `offline_access`：
+
+* 含有 `offline_access` 时，仍可成功刷新，且新的访问令牌和 ID 令牌会省略 `sid`，使令牌核查和 UserInfo 接受它们。如果缩小 `scope` 或资源允许的 scope 会移除 `offline_access`，则刷新会以 `invalid_grant` 失败，提交的刷新令牌仍然有效。
+* 缺少 `offline_access` 时，刷新令牌随会话一起终止。刷新会以 `invalid_grant` 失败，令牌核查会将刷新令牌报告为非活跃状态。
+
+通过设备授权许可签发的令牌不绑定会话，因此这两种情况都不适用。
 
 除非客户端会丢失刷新响应，否则请保留默认值 `0`。若要允许客户端在响应丢失后重试刷新，请将 `refreshTokenReuseInterval` 设为秒数。在此时间窗口内重试会收到相同响应，包括替换后的刷新令牌。只有重试使用的客户端、scope、资源和 DPoP 密钥都与首次刷新相同时，才会返回该响应。其他有效但不一致的重试会收到 `invalid_grant`。
 
@@ -160,6 +173,8 @@ oauthProvider({
   },
 })
 ```
+
+令牌核查和撤销也会将刷新令牌以外的值传给 `decrypt`，例如访问令牌或未知字符串。如果值无法按你的格式解码，请像 `compactDecrypt` 一样抛出 JOSE 错误。端点会将该值视为未知令牌。密钥集故障（`JWKSTimeout`、`JWKSInvalid` 或 `JWKSMultipleMatchingKeys`）和任何其他错误都视为 `decrypt` 失败，并返回服务器错误。
 
 ## PKCE
 

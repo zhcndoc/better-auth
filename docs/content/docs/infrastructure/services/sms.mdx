@@ -9,55 +9,86 @@ description: Better Auth Infrastructure 提供托管式 SMS 服务，可发送�
 
 短信服务提供：
 
-* 针对常见认证流程的预制短信模板
+* 用于手机号验证、双因素认证和登录 OTP 的预制短信模板
 * E.164 电话号码格式支持
-* 类型安全的模板变量
-* 无需管理的基础设施
-* 全球投递支持
+* 托管投递
 
 <Callout type="warn">
-  请注意，短信投递仅限于认证流程使用。
+  仅在服务器代码中调用 `sendSMS` 和 `createSMSSender`。这些函数使用你的 Infrastructure API 密钥进行身份验证。短信投递仅限于认证流程。
 </Callout>
 
 ## 安装
 
-短信服务包含在 `@better-auth/infra` 包中：
+短信服务包含在 `@better-auth/infra` 中。请按照[开始使用](/docs/infrastructure/getting-started)中的说明安装软件包并设置 `BETTER_AUTH_API_KEY`。
 
 ```ts
-import { sendSMS, createSMSSender } from "@better-auth/infra";
+import { sendSMS } from "@better-auth/infra";
 ```
 
 ## 快速开始
 
-### 发送单条短信
-
 ```ts
 import { sendSMS } from "@better-auth/infra";
 
-await sendSMS({
+const result = await sendSMS({
   to: "+1234567890",
   code: "123456",
   template: "phone-verification",
 });
+
+if (!result.success) {
+  console.error("Failed to send SMS:", result.error);
+}
 ```
 
-### 创建可复用发送器
+投递失败时，这些辅助函数会返回结果。调用方需要确认短信是否已发送时，请检查 `result.success`。
+
+在多次调用中复用凭据：
 
 ```ts
 import { createSMSSender } from "@better-auth/infra";
 
 const smsSender = createSMSSender({
   apiKey: process.env.BETTER_AUTH_API_KEY,
-  apiUrl: process.env.BETTER_AUTH_API_URL,
 });
 
-// 发送多条短信
 await smsSender.send({
   to: "+1234567890",
   code: "123456",
   template: "two-factor",
 });
 ```
+
+## 与 Better Auth 集成
+
+`dash()` 不会自动发送短信。请在已经接收 OTP 的插件回调中调用 `sendSMS`，例如 [`phoneNumber.sendOTP`](/docs/plugins/phone-number)。保持 `sendOTP` 为 `async` 并 `await` 发送结果：
+
+```ts title="auth.ts"
+import { betterAuth } from "better-auth";
+import { phoneNumber } from "better-auth/plugins";
+import { sendSMS } from "@better-auth/infra";
+
+export const auth = betterAuth({
+  plugins: [
+    phoneNumber({
+      sendOTP: async ({ phoneNumber, code }) => {
+        const result = await sendSMS({
+          to: phoneNumber,
+          code,
+          template: "phone-verification",
+        });
+        if (!result.success) {
+          console.error("Failed to send SMS:", result.error);
+        }
+      },
+    }),
+  ],
+});
+```
+
+<Callout type="info">
+  在无服务器环境中，将 [`advanced.backgroundTasks.handler`](/docs/reference/options#backgroundtasks) 设为平台的 `waitUntil`。Better Auth 会将 `sendOTP` 的 Promise 传给该处理器，使 HTTP 响应无需等待投递。
+</Callout>
 
 ## 可用模板
 
@@ -148,29 +179,18 @@ await sendSMS({
 
 ## 配置
 
-### SMSConfig
+| 选项 | 类型 | 描述 |
+| --- | --- | --- |
+| `apiKey` | `string` | 你的 API 密钥。默认读取 `BETTER_AUTH_API_KEY`。 |
+| `apiUrl` | `string` | Better Auth Infrastructure API URL。默认值为 `https://dash.better-auth.com` |
+| `apiOptions` | `object` | HTTP 客户端选项。接受 `timeout?: number`（毫秒，默认 `3000`）和 `headers?: Record<string, string>`。 |
+| `apiTimeout` | `number` | `apiOptions.timeout` 的已弃用别名。 |
 
-```ts
-interface SMSConfig {
-  apiKey?: string;   // 您的 Better Auth Infrastructure API 密钥
-  apiUrl?: string;   // 自定义 API URL（可选）
-}
-```
-
-### 环境变量
-
-短信服务自动读取以下环境变量：
-
-```dotenv
-BETTER_AUTH_API_KEY=your_api_key_here
-BETTER_AUTH_API_URL=https://api.betterauth.com  # 可选
-```
+将此对象传给 `createSMSSender`，或作为 `sendSMS` 的第二个参数。如果省略 `apiKey` 或 `apiUrl`，客户端会读取 `BETTER_AUTH_API_KEY` 和 `BETTER_AUTH_API_URL`。
 
 ## API 参考
 
 ### sendSMS
-
-发送单条短信。
 
 ```ts
 async function sendSMS(
@@ -179,119 +199,37 @@ async function sendSMS(
 ): Promise<SendSMSResult>
 ```
 
-### SendSMSOptions
-
-| 属性   | 类型            | 必需 | 描述                           |
-| ------ | --------------- | ---- | ------------------------------ |
-| `to`       | `string`        | 是   | E.164 格式的电话号码          |
-| `code`     | `string`        | 是   | 要发送的 OTP 验证码           |
-| `template` | `SMSTemplateId` | 否   | 要使用的模板（默认为通用模板） |
+| 属性 | 类型 | 必需 | 描述 |
+| --- | --- | --- | --- |
+| `to` | `string` | 是 | E.164 格式的电话号码 |
+| `code` | `string` | 是 | 要发送的 OTP 验证码 |
+| `template` | `SMSTemplateId` | 否 | `phone-verification`、`two-factor` 或 `sign-in-otp`。省略时发送通用验证短信。 |
+| `clientIp` | `string` | 否 | 用于限制滥用的最终用户 IP。在 Better Auth 回调中请省略此项。如果在请求之外发送，只能传入服务器确定的 IP，请勿使用客户端提供的值。 |
 
 ### createSMSSender
 
-创建可复用的短信发送实例。
-
 ```ts
-const sender = createSMSSender(config?: SMSConfig);
+const smsSender = createSMSSender(config?: SMSConfig);
 
-// 使用发送器
-await sender.send(options: SendSMSOptions);
+await smsSender.send(options);
 ```
 
-## 响应格式
-
-### SendSMSResult
+### 返回结果 [#results]
 
 ```ts
 interface SendSMSResult {
   success: boolean;
-  messageId?: string;  // 短信供应商消息 ID
-  error?: string;      // 失败时的错误信息
+  messageId?: string;
+  error?: string;
 }
 ```
 
-### 使用示例
-
-```ts
-const result = await sendSMS({
-  to: "+1234567890",
-  code: "123456",
-  template: "phone-verification",
-});
-
-if (result.success) {
-  console.log("短信发送成功:", result.messageId);
-} else {
-  console.error("短信发送失败:", result.error);
-}
-```
-
-## 错误处理
-
-常见错误场景：
-
-```ts
-const result = await sendSMS({
-  to: "+1234567890",
-  code: "123456",
-});
-
-if (!result.success) {
-  switch (result.error) {
-    case "API key not configured":
-      // 缺少 BETTER_AUTH_API_KEY
-      break;
-    case "Invalid phone number":
-      // 电话号码非 E.164 格式
-      break;
-    default:
-      // 其他投递错误
-      console.error("短信错误:", result.error);
-  }
-}
-```
-
-## 与 Better Auth 集成
-
-使用 Better Auth 的 `dash()` 或 `sentinel()` 插件进行手机认证时，短信会自动发送用于：
-
-* 手机号验证
-* 基于手机的双因素认证
-* 手机 OTP 登录
-
-这些流程无需手动调用 `sendSMS()`，插件会自动处理。
-
-### Better Auth 手机插件集成示例
-
-```ts
-import { betterAuth } from "better-auth";
-import { phoneNumber } from "better-auth/plugins";
-import { dash } from "@better-auth/infra";
-
-export const auth = betterAuth({
-  plugins: [
-    phoneNumber({
-      sendOTP: async ({ phoneNumber, code }) => {
-        // 配置了 dash() 时此处自动处理
-        // 如需自定义，可以这样写：
-        await sendSMS({
-          to: phoneNumber,
-          code,
-          template: "phone-verification",
-        });
-      },
-    }),
-    dash({
-      apiKey: process.env.BETTER_AUTH_API_KEY,
-    }),
-  ],
-});
-```
+将 `error` 视为不透明字符串。
 
 ## 计划要求
 
-| 功能           | 基础版 | 专业版 | 企业版 | 企业旗舰版 |
-| -------------- | ------ | ------ | ------ | ---------- |
-| 事务型短信     | -      | 是     | 是     | 是         |
+| 功能 | 基础版 | 专业版 | 企业版 | 企业旗舰版 |
+| ----------------- | ------- | --- | -------- | ---------- |
+| 事务型短信 | - | 是 | 是 | 是 |
 
 事务型短信仅在专业版及以上计划提供。

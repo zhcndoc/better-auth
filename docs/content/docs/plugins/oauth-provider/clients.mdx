@@ -275,7 +275,12 @@ await auth.api.adminCreateOAuthClient({
 对于主机不受你控制的客户端，建议直接内联 `jwks`。
 
 * `jwks` 必须是 JWK Set 对象，其中 `keys` 数组包含至少一个签名公钥。EC 密钥使用 P-256、P-384 或 P-521；OKP 密钥使用 Ed25519。
-* `jwks_uri` 必须是公网主机上的 HTTPS URL。除非其来源与 CIMD `client_id` 的来源相同，否则必须将其来源加入 [`trustedOrigins`](/docs/reference/options#trustedorigins)。`trustedOrigins` 适用于整个应用，因此该来源也会被信任用于重定向和请求。
+* `jwks_uri` 必须是公网主机上的 HTTPS URL。除非它与通过客户端发现注册的 URL 形式 `client_id` 同源，或客户端发现明确允许密钥来源，否则其来源必须在 [`trustedOrigins`](/docs/reference/options#trustedorigins) 中。`trustedOrigins` 适用于整个应用。该来源也会被信任用于重定向和请求。
+* 如果 CIMD 客户端的密钥位于其他来源，可以使用 CIMD 插件的 [`isCrossOriginJwksUriAllowed`](/docs/plugins/cimd#key-set-origin) 放行。Better Auth 只会针对被上述规则拒绝的 `jwks_uri` 调用该函数，且只有得到 `true` 时才会放行。请同时匹配客户端来源和密钥来源，限制放行范围。CIMD 文档由客户端提供，Better Auth 获取其中的 `jwks_uri` 时不受元数据文档的获取限制。自定义客户端发现可实现相同的钩子。未经发现注册的客户端（包括通过动态客户端注册创建的客户端）仍需配置 `trustedOrigins`。
+
+Better Auth 在每个服务器进程中将 `jwks_uri` 的密钥集缓存 5 分钟。重新获取失败时，只要响应没有返回无效密钥集，上次成功获取后的 10 分钟内仍可使用缓存密钥验证断言，包括未指定 `kid` 的断言。客户端发现可通过 `jwksStaleIfError` 延长这个窗口，以应对暂时性故障。低于 10 分钟的值会保留现有窗口。CIMD 插件根据 [`metadataStaleIfError`](/docs/plugins/cimd#transient-refresh-failures) 设置此选项。
+
+如果断言指定的密钥不在缓存中，例如客户端在该密钥集缓存后发布了新的 `kid`，Better Auth 会先重新获取 `jwks_uri`，再决定是否拒绝断言（[OIDC Core §10.1.1](https://openid.net/specs/openid-connect-core-1_0.html#RotateSigKeys)）。针对同一 `jwks_uri` 的并发断言共享一次获取操作，不过重新获取只会使用在断言到达后开始的请求，确保能看到客户端签名前发布的密钥。如果重新获取失败，即使仍可使用过期缓存中的旧密钥，也会拒绝该断言。
 
 客户端会发送 `client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer` 和经过签名的 `client_assertion`，而不是密钥。断言使用 `RS256`、`RS384`、`RS512`、`PS256`、`PS384`、`PS512`、`ES256`、`ES384`、`ES512` 或 `EdDSA` 签名，并且必须包含：
 
@@ -284,9 +289,12 @@ await auth.api.adminCreateOAuthClient({
 | `iss` | `client_id`                                                                   |
 | `sub` | `client_id`                                                                   |
 | `aud` | 接收该断言的端点 URL，或提供者的 issuer                                      |
-| `exp` | 必填。有效期不得超过 `assertionMaxLifetime`（默认 300 秒）                   |
+| `exp` | 必填。最多比当前时间晚 `assertionMaxLifetime`（默认 300 秒）。允许 `assertionClockTolerance` 的时钟偏差。 |
+| `nbf` | 可选。若提供，不能晚于当前时间。允许 `assertionClockTolerance` 的时钟偏差。 |
 | `jti` | 必填。每个断言都必须使用唯一值                                               |
-| `iat` | 可选。若提供，则不能早于 `assertionMaxLifetime`                              |
+| `iat` | 可选。若提供，距当前时间不得超过 `assertionMaxLifetime`。允许 `assertionClockTolerance` 的时钟偏差。 |
+
+如果客户端时钟快于提供者，提供者检查时，`nbf` 可能仍在未来。如果客户端时钟慢于提供者，`exp` 则可能已经过去。两种情况都会返回 `401 invalid_client` 和 “client assertion signature verification failed”。若要允许少量时钟偏差，请将 `assertionClockTolerance` 设为允许的秒数，默认为 `0`，上限为 `60`。提供者会保留每个 `jti`，直到断言的 `exp` 加上容差，以便继续拒绝重放的断言。
 
 ### Rotating client keys
 

@@ -63,9 +63,12 @@ import {
 	getClient,
 	getJwtPlugin,
 	getStoredToken,
+	isInvalidJwtError,
 	isPKCERequired,
+	isSessionBoundRefreshToken,
 	normalizeTimestampValue,
 	parseClientMetadata,
+	resolveRefreshTokenSession,
 	resolveSessionAuthTime,
 	resolveSubjectIdentifier,
 	storeToken,
@@ -460,10 +463,7 @@ async function encodeRefreshToken(
  *
  * @internal
  */
-export async function decodeRefreshToken(
-	opts: OAuthOptions<Scope[]>,
-	token: string,
-) {
+async function decodeRefreshToken(opts: OAuthOptions<Scope[]>, token: string) {
 	if (opts.prefix?.refreshToken) {
 		if (token.startsWith(opts.prefix.refreshToken)) {
 			token = token.replace(opts.prefix.refreshToken, "");
@@ -478,6 +478,33 @@ export async function decodeRefreshToken(
 	return opts.formatRefreshToken?.decrypt
 		? opts.formatRefreshToken?.decrypt(token)
 		: { token };
+}
+
+/**
+ * Decodes a value that may be another token type, as introspection and
+ * revocation search across types. A value `formatRefreshToken.decrypt` rejects
+ * with a JOSE error, such as `compactDecrypt` throws, is not a refresh token of
+ * this server, so it fails like an unknown token: a 400 `invalid_token`. Any
+ * other failure of the decoder, including a key set failure, is a server error
+ * and is not hidden.
+ *
+ * @internal
+ */
+export async function decodeRefreshTokenForLookup(
+	opts: OAuthOptions<Scope[]>,
+	token: string,
+) {
+	try {
+		return await decodeRefreshToken(opts, token);
+	} catch (error) {
+		if (isInvalidJwtError(error)) {
+			throw new APIError("BAD_REQUEST", {
+				error_description: "refresh token not found",
+				error: "invalid_token",
+			});
+		}
+		throw error;
+	}
 }
 
 async function createOpaqueAccessToken(
@@ -660,7 +687,10 @@ async function createRefreshToken(
 	const token = opts.generateRefreshToken
 		? await opts.generateRefreshToken()
 		: generateRandomString(32, "A-Z", "a-z");
-	const sessionId = payload?.sid as string | undefined;
+	// A rotated token stays bound to its parent's session after that session
+	// ends, so deleting the session still revokes it. Only the `sid` claim drops.
+	const sessionId =
+		originalRefresh?.sessionId ?? (payload?.sid as string | undefined);
 	const storedToken = await storeToken(
 		opts.storeTokens,
 		token,
@@ -903,16 +933,20 @@ export async function checkDpopProofBeforeConsume(
 		scopes: string[];
 		resources?: string[];
 		verificationValue?: VerificationValue;
+		/** The policy already resolved for this client, scopes, and resources. */
+		policy?: ResolvedResourcePolicy;
 	},
 ): Promise<{
 	confirmation?: Confirmation;
 	recordReplay: () => Promise<void>;
 }> {
-	const policy = await resolveResourcePolicy(ctx, opts, {
-		resource: params.resources,
-		clientId: params.client.clientId,
-		requestedScopes: params.scopes,
-	});
+	const policy =
+		params.policy ??
+		(await resolveResourcePolicy(ctx, opts, {
+			resource: params.resources,
+			clientId: params.client.clientId,
+			requestedScopes: params.scopes,
+		}));
 	let reservation: DpopReplayReservation | undefined;
 	const confirmation = await resolveDpopTokenBinding(ctx, opts, {
 		client: params.client,
@@ -1255,6 +1289,21 @@ async function createUserTokens(
 		clientAllowsGrant(client, "refresh_token") &&
 		(existingRefreshToken?.scopes?.includes("offline_access") ||
 			scopes.includes("offline_access"));
+	// A refresh that drops `offline_access`, whether the client narrowed the
+	// scope or a resource policy filtered it, asks for a session-bound grant,
+	// which cannot start once the session has ended. Refuse before rotation so
+	// the presented `offline_access` token stays usable.
+	if (
+		isRefreshToken &&
+		existingRefreshToken &&
+		!sessionId &&
+		isSessionBoundRefreshToken(existingRefreshToken, effectiveScopes)
+	) {
+		throw new APIError("BAD_REQUEST", {
+			error_description: "invalid refresh token",
+			error: "invalid_grant",
+		});
+	}
 	const isJwtAccessToken = audienceClaim && !opts.disableJwtPlugin;
 	const isIdToken = user && effectiveScopes.includes("openid");
 	const metadata = parseClientMetadata(client.metadata);
@@ -1483,7 +1532,9 @@ async function rejectAuthorizationCode(
 /**
  * Reads and checks the verification value without consuming it. The caller
  * consumes the code only after every request-level check passes, so a rejected
- * verifier, binding, or DPoP proof leaves the code for a retry.
+ * verifier, binding, or DPoP proof leaves the code for a retry. A DPoP proof
+ * whose `jti` was already used is the exception: it is detected after the
+ * claim, so it spends the code.
  */
 async function checkVerificationValue(
 	ctx: GenericEndpointContext,
@@ -2051,6 +2102,17 @@ async function handleRefreshTokenGrant(
 
 	validateClientScopes(client, requestedScopes ?? scopes);
 
+	// A session-bound refresh token is never rotated, so presenting one that was
+	// revoked at sign-out is not replay and must not tear down the client's
+	// other grants.
+	const session = await resolveRefreshTokenSession(ctx, refreshToken);
+	if (session.ended) {
+		throw new APIError("BAD_REQUEST", {
+			error_description: "invalid refresh token",
+			error: "invalid_grant",
+		});
+	}
+
 	if (refreshToken.revoked) {
 		if (isWithinRefreshTokenReuseInterval(refreshToken)) {
 			const replayRequest = await resolveRefreshTokenRotationReplayRequest(
@@ -2106,7 +2168,7 @@ async function handleRefreshTokenGrant(
 		grantType: "refresh_token",
 		referenceId: refreshToken.referenceId,
 		authorizationCodeId: refreshToken.authorizationCodeId,
-		sessionId: refreshToken.sessionId,
+		sessionId: session.sessionId,
 		refreshToken,
 		resources: resources ?? refreshToken.resources,
 		authTime,

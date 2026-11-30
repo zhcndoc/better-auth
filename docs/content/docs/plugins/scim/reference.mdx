@@ -165,7 +165,7 @@ const created = await auth.api.createSCIMManagedConnection({
 | `getSCIMManagedConnection`          | `connectionId`、`provisioningDomainId`                                     | 返回不含机密信息的连接和凭据元数据。              |
 | `rotateSCIMManagedCredential`       | `connectionId`、`provisioningDomainId`、`actorId`、`scopes`、`expiresAt`      | 原子地添加一个重叠凭据，并仅返回一次其原始 token。    |
 | `revokeSCIMManagedCredential`       | `connectionId`、`provisioningDomainId`、`credentialId`、`actorId`            | 立即拒绝未来使用该凭据的请求。                 |
-| `listSCIMManagedConnectionEvents`   | `connectionId`、`provisioningDomainId`                                     | 按序列顺序返回最近 100 个连接和凭据生命周期事件。     |
+| `listSCIMManagedConnectionEvents` | `connectionId`、`provisioningDomainId`，可选 `limit`、`offset` 和 `sortDirection` | 返回连接和凭据生命周期事件。省略分页参数时，仍按序列号升序返回最近 100 条事件。`limit` 默认为 100（最大 100），`offset` 默认为 0。`sortDirection` 为 `"desc"` 时从最新事件开始返回，为 `"asc"` 时从最旧事件开始分页。 |
 | `decommissionSCIMManagedConnection` | `connectionId`、`provisioningDomainId`、`actorId`                           | 禁用凭据、运行规范化协调，并永久完成连接。           |
 
 每次项目查找都同时通过不透明的连接 ID 和 provisioning domain 进行限定。来自其他租户的连接和未知连接会产生相同的未找到响应。凭据创建、轮换、撤销和停用使用事务栅栏；降低活动凭据限制不能使轮换后的凭据数量超过新上限。已过期的凭据会释放名额，重叠的有效凭据会一直有效，直到过期或被显式撤销；停用会先禁用所有凭据，然后协调规范化的生命周期和投影状态

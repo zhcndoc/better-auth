@@ -141,6 +141,17 @@ export const communityPlugins: CommunityPlugin[] = [
 		},
 	},
 	{
+		name: "better-auth-bachs",
+		url: "https://github.com/grtsnx/better-auth-bachs",
+		description:
+			"Better Auth 的 Bachs 计费插件，通过官方 @bachs/sdk 提供托管结账、订阅、组织计费、支付、客户门户和安全的 Webhook。",
+		author: {
+			name: "Greatness Abolade",
+			github: "grtsnx",
+			avatar: "https://github.com/grtsnx.png",
+		},
+	},
+	{
 		name: "better-auth-flutterwave",
 		url: "https://github.com/alexasomba/better-auth-flutterwave",
 		description:
@@ -541,7 +552,7 @@ export const communityPlugins: CommunityPlugin[] = [
 	},
 	{
 		name: "@mockatoo/connect-better-auth",
-		url: "https://github.com/mockatoo/connectors/tree/main/packages/connectors/better-auth",
+		url: "https://github.com/mockatoo/connectors/tree/main/packages/connect-better-auth",
 		description:
 			"用于开发、端到端测试、CI 和编程代理的托管 OAuth 模拟提供者。可直接模拟 Google、GitHub、Microsoft、Apple、Discord、LinkedIn、X 和 Facebook 提供者，无需注册应用或使用真实账户，应用代码和实际令牌交换流程也无需更改。",
 		author: {
