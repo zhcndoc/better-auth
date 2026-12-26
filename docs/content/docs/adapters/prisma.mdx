@@ -185,6 +185,35 @@ export const auth = betterAuth({
   或运行我们最新的 CLI 版本 `npx auth@latest generate` 来生成带有关联的 Prisma 模式。
 </Callout>
 
+<span id="transactions" />
+
+## 事务
+
+默认情况下，[事务](/docs/concepts/database#transactions)处于关闭状态。确认数据库和驱动程序支持交互式事务后，将 `transaction` 设为 `true`：
+
+```ts title="auth.ts"
+export const auth = betterAuth({
+  database: prismaAdapter(prisma, {
+    provider: "postgresql",
+    transaction: true, // [!code highlight]
+  }),
+});
+```
+
+Cloudflare D1 不支持交互式事务，因此使用它时请保持此选项关闭。
+
+<span id="string-filters" />
+
+## 字符串筛选
+
+`contains`、`starts_with` 和 `ends_with` 分别匹配字段的子串、前缀或后缀。
+
+在 PostgreSQL、MySQL、CockroachDB 和 MongoDB 上，输入内容按字面值匹配。
+
+<Callout type="info">
+  在 SQLite 和 SQL Server 上，输入值中的 `_` 和 `%` 仍遵循 Prisma 的 SQL 模式匹配规则。搜索 `a_b` 也可能匹配 `axb`。在 SQL Server 上，`[` 还可以用于匹配一组字符。如果在这些数据库中需要精确匹配子串，请优先选择其他筛选方式。
+</Callout>
+
 ## 其他信息
 
 * 如果您正在寻找性能改进或相关技巧，请参阅我们的<Link href="/docs/guides/optimizing-for-performance">性能优化</Link>指南。

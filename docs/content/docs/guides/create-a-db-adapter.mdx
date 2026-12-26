@@ -227,6 +227,10 @@ updateMany: async ({ model, where, update }) => {
 
 `delete` 方法用于删除数据库中的一条记录。
 
+<Callout>
+  Better Auth 不会在 `where` 为空时调用 `delete`。您无需处理这种情况。
+</Callout>
+
 参数：
 
 * `model`：记录将从其中删除的模型／表名。
@@ -248,7 +252,7 @@ delete: async ({ model, where }) => {
 参数：
 
 * `model`：记录将从其中删除的模型／表名。
-* `where`：用于删除记录的 `where` 子句。
+* `where`：用于删除记录的 `where` 子句。如果为空，则删除所有行。
 
 **返回值** `Promise<number>`：已删除的记录数量。
 
@@ -366,6 +370,10 @@ findMany: async ({ model, where, limit, select, sortBy, offset, join }) => {
 };
 ```
 
+所有接受 `where` 的方法收到的都是扁平的子句列表。`connector` 可以是 `"AND"`（默认值）或 `"OR"`。所有 `AND` 子句都必须匹配。如果有子句使用 `"OR"`，还必须至少匹配其中一个。列表不能嵌套，因此无法表达 `(A AND B) OR C`。
+
+`contains`、`starts_with` 和 `ends_with` 分别匹配字段的子串、前缀或后缀。请将 `value` 视为字面文本，避免按数据库模式匹配。[适配器测试套件](#test-your-adapter)会验证这一行为。
+
 ### `count` 方法
 
 `count` 方法用于统计数据库中记录的数量。
@@ -416,6 +424,8 @@ createSchema: async ({ file, tables }) => {
   // ... 为数据库自定义生成模式的逻辑。
 };
 ```
+
+<span id="test-your-adapter" />
 
 ## 测试您的适配器
 

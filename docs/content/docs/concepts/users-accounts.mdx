@@ -26,31 +26,46 @@ await authClient.updateUser({
 })
 ```
 
-### 更改电子邮件
+<span id="change-email" />
 
 ### 更改电子邮件
 
-要允许用户更改他们的邮箱，首先需要启用默认关闭的 `changeEmail` 功能。将 `changeEmail.enabled` 设置为 `true`：
+默认情况下，Better Auth 会向**新邮箱地址**发送一条验证链接。即使无法再访问当前邮箱，已登录的用户也能完成更改。
+
+| 流程 | 当前邮箱状态 | 地址更改时机 |
+| ------------------------------------------------------ | ---------------------- | ------------------------------------------------------------------------- |
+| 验证新地址（默认） | 已验证或未验证 | 用户验证新地址后 |
+| [要求确认](#confirming-with-current-email) | 已验证 | 用户先通过当前地址确认，再验证新地址后 |
+| [立即更新](#updating-without-verification) | 未验证 | 用户请求更改时立即更新 |
+
+<span id="enable-email-changes" />
+
+#### 启用邮箱更改
+
+默认情况下，用户无法更改邮箱。将 `user.changeEmail.enabled` 设为 `true` 即可启用此功能。
+
+要使用默认验证流程，请配置 `emailVerification.sendVerificationEmail` 并省略 `user.changeEmail.sendChangeEmailConfirmation`。
 
 ```ts title="auth.ts"
 import { betterAuth } from "better-auth";
-import { sendEmail } from './email'; // 你的发送邮件函数
+import { sendEmail } from "./email";
 
 export const auth = betterAuth({
     user: {
         changeEmail: {
             enabled: true,
-        }
+        },
     },
     emailVerification: {
-        // 发送验证邮件所需
-        sendVerificationEmail: async ({ user, url, token }) => {
+        sendVerificationEmail: async ({ user, url }) => {
             void sendEmail({
                 to: user.email,
-            })
-        }
-    }
-})
+                subject: "Verify your email address",
+                text: `Verify your email address: ${url}`,
+            });
+        },
+    },
+});
 ```
 
 <Callout type="warn">
@@ -58,39 +73,53 @@ export const auth = betterAuth({
   定时攻击。在无服务器平台上，使用 `waitUntil` 或类似机制确保邮件已发送。
 </Callout>
 
-默认情况下，当用户请求更改邮箱时，验证邮件会发送到**新的**邮箱地址。
-用户验证新邮箱后，邮箱才会被更新。
-
 更改邮箱链接仅对发起请求的账户有效，也不会为用户创建登录状态。只有当前邮箱已验证时，新邮箱才会被标记为已验证。
 
-#### Confirming with Current Email
+<span id="confirming-with-current-email" />
 
-为了增加安全性，你可以在验证邮件发送到新地址之前，要求用户通过**当前**邮箱确认更改。为此，请提供 `sendChangeEmailConfirmation` 函数。
+#### 通过当前邮箱确认
+
+对于邮箱地址已验证的用户，可以要求他们同时拥有两个邮箱的访问权限。将 `sendChangeEmailConfirmation` 添加到 `user.changeEmail` 中，并保留 `emailVerification.sendVerificationEmail` 配置。
+
+1. `sendChangeEmailConfirmation` 向**当前**地址发送确认链接。
+2. 用户确认后，`sendVerificationEmail` 向**新**地址发送验证链接。
+
+如果当前地址尚未验证，Better Auth 会跳过第一步。
 
 ```ts title="auth.ts"
 import { betterAuth } from "better-auth";
-import { sendEmail } from './email'; // 你的发送邮件函数
+import { sendEmail } from "./email";
 
 export const auth = betterAuth({
     user: {
         changeEmail: {
             enabled: true,
-            sendChangeEmailConfirmation: async ({ user, newEmail, url, token }, request) => { 
+            sendChangeEmailConfirmation: async ({ user, newEmail, url }) => {
                 void sendEmail({
-                    to: user.email, // 发送到当前邮箱
-                    subject: '批准邮箱更改',
-                    text: `点击链接批准将邮箱更改为 ${newEmail}: ${url}`
-                })
-            }
-        }
+                    to: user.email,
+                    subject: "Approve email change",
+                    text: `Approve the change to ${newEmail}: ${url}`,
+                });
+            },
+        },
     },
-    // ...
-})
+    emailVerification: {
+        sendVerificationEmail: async ({ user, url }) => {
+            void sendEmail({
+                to: user.email,
+                subject: "Verify your email address",
+                text: `Verify your email address: ${url}`,
+            });
+        },
+    },
+});
 ```
+
+<span id="updating-without-verification" />
 
 #### 无需验证即可更新
 
-如果你允许用户立即更新邮箱（仅当当前邮箱未验证时），可以启用 `updateEmailWithoutVerification`。
+当前地址**未验证**时，将 `user.changeEmail.updateEmailWithoutVerification` 设为 `true` 会立即更改地址。如果配置了 `sendVerificationEmail`，Better Auth 在更新后仍会向新地址发送验证链接。
 
 ```ts title="auth.ts"
 import { betterAuth } from "better-auth";
@@ -105,9 +134,7 @@ export const auth = betterAuth({
 })
 ```
 
-<Callout type="warn">
-  如果 `updateEmailWithoutVerification` 为 false（默认值），则在新邮箱验证之前不会更新邮箱，即使当前邮箱未验证。
-</Callout>
+此选项默认为 `false`，对当前邮箱已验证的用户无效。
 
 #### 客户端用法
 

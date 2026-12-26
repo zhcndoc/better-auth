@@ -482,6 +482,16 @@ betterAuth({
 
 Better Auth 会在每个请求中调用此函数，因此请缓存查询结果。若通过 `auth.api` 调用 passkey 验证端点，请传入浏览器请求的请求头，包括 `Host` 和 `Origin`。否则 `request` 为 `undefined`，租户来源不会被信任。
 
+**registration.supportedAlgorithmIDs** 设置新通行密钥的 COSE 算法标识符，优先级最高的排在最前。Better Auth 按此顺序提供算法，并拒绝使用其他算法的新凭据。现有通行密钥仍可使用服务器能够验证的任意算法登录。
+
+```ts title="auth.ts"
+passkey({
+  registration: { supportedAlgorithmIDs: [-8, -7, -257] },
+});
+```
+
+默认情况下，注册时提供 EdDSA（`-8`）、ES256（`-7`）和 RS256（`-257`），并使用 SimpleWebAuthn 的注册允许列表。要注册 ES384 凭据，请将 `-35` 添加到 `registration.supportedAlgorithmIDs` 中。此版本系列不支持后量子算法 ML-DSA（`-48`、`-49`、`-50`）。如果列表为空、包含重复项或不支持的算法，插件会在启动时抛出错误。
+
 **authenticatorSelection**：允许自定义 WebAuthn 认证器选择标准。若不指定则为默认设置。
 
 * `authenticatorAttachment`: Specifies the type of authenticator

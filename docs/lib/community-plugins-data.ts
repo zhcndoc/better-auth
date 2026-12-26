@@ -55,6 +55,27 @@ export const communityPlugins: CommunityPlugin[] = [
 		},
 	},
 	{
+		name: "@evensurface/better-auth-referral",
+		url: "https://github.com/evensurface/better-auth-referral",
+		description: "为您的应用添加用户推荐功能的 Better Auth 插件。",
+		author: {
+			name: "Shivam Gupta",
+			github: "shivamrun",
+			avatar: "https://github.com/shivamrun.png",
+		},
+	},
+	{
+		name: "@evensurface/better-auth-context-dev",
+		url: "https://github.com/evensurface/better-auth-context-dev",
+		description:
+			"适用于 Better Auth 的 Context.dev OAuth 插件，支持登录、账户关联，以及使用用户授权的工作区额度进行网页搜索、抓取和使用其他 Context.dev 功能。",
+		author: {
+			name: "Shivam Gupta",
+			github: "shivamrun",
+			avatar: "https://github.com/shivamrun.png",
+		},
+	},
+	{
 		name: "better-auth-attio-plugin",
 		url: "https://github.com/tobimori/better-auth-attio-plugin",
 		description: "Sync your products Better Auth users & workspaces with Attio",
@@ -326,34 +347,13 @@ export const communityPlugins: CommunityPlugin[] = [
 	},
 	{
 		name: "@dbsc-toolkit/better-auth",
-		url: "https://www.npmjs.com/package/@dbsc-toolkit/better-auth",
+		url: "https://github.com/SulimanAbdulrazzaq/dbsc-toolkit",
 		description:
 			"Device Bound Session Credentials (DBSC) — binds sessions to a device-resident key so a stolen cookie can't be replayed from another machine. Native binding via TPM or Secure Enclave on Chromium 145+, with a Web Crypto polyfill for Firefox, Safari, and older Chromium.",
 		author: {
 			name: "SulimanAbdulrazzaq",
 			github: "SulimanAbdulrazzaq",
 			avatar: "https://github.com/SulimanAbdulrazzaq.png",
-		},
-	},
-	{
-		name: "@marinedotsh/better-auth-referral",
-		url: "https://github.com/marinedotsh/better-auth-referral",
-		description: "A Better Auth plugin for adding user referrals to your app.",
-		author: {
-			name: "Shivam Gupta",
-			github: "shivamrun",
-			avatar: "https://github.com/shivamrun.png",
-		},
-	},
-	{
-		name: "@amank-root/better-auth-razorpay",
-		url: "https://github.com/Amank-root/better-auth-razorpay",
-		description:
-			"为 Better Auth 提供完整的 Razorpay 集成，包括订阅、一次性付款、发票、退款、客户、附加项、商品和 webhook 处理。",
-		author: {
-			name: "Aman Kushwaha",
-			github: "Amank-root",
-			avatar: "https://github.com/Amank-root.png",
 		},
 	},
 	{
@@ -570,6 +570,116 @@ export const communityPlugins: CommunityPlugin[] = [
 			name: "MailKite",
 			github: "mailkite",
 			avatar: "https://github.com/mailkite.png",
+		},
+	},
+	{
+		name: "@seereal/better-auth",
+		url: "https://github.com/SeeReal-email/integrations/tree/main/better-auth",
+		description:
+			"通过 SeeReal API，在注册、魔法链接、邮箱 OTP 和更改邮箱时拦截一次性、无法投递或拼写有误的邮箱地址。API 响应缓慢或不可用时放行。",
+		author: {
+			name: "SeeReal",
+			github: "SeeReal-email",
+			avatar: "https://github.com/SeeReal-email.png",
+		},
+	},
+	{
+		name: "vpndetection-better-auth",
+		url: "https://github.com/vpndetection-io/sdk-nodejs-better-auth",
+		description:
+			"通过 VPNDetection API 检查每次注册的来源地址，在创建用户前对您选择的地址类型（VPN、Tor、中继、代理或托管服务）返回 403 并拒绝注册。API 响应缓慢或不可用时放行。",
+		author: {
+			name: "VPNDetection",
+			github: "vpndetection-io",
+			avatar: "https://github.com/vpndetection-io.png",
+		},
+	},
+	{
+		name: "@agentregistrar/better-auth-wag",
+		url: "https://github.com/agentregistrar/better-auth-wag",
+		description:
+			"OAuth Provider 配套插件，支持工作负载授权许可（WAG / RFC 7523 jwt-bearer）和 MCP 企业托管授权（ID-JAG）。",
+		author: {
+			name: "Agent Registrar",
+			github: "agentregistrar",
+			avatar: "https://github.com/agentregistrar.png",
+		},
+	},
+	{
+		name: "better-auth-claude-billing",
+		url: "https://github.com/uziiuzair/better-auth-claude-billing",
+		description:
+			"Claude 平台关联计费：用户关联自己的 Claude 组织，您代其发起的 Claude API 调用将向该组织计费，无需交换 API 密钥。",
+		author: {
+			name: "Uzair Hayat",
+			github: "uziiuzair",
+			avatar: "https://github.com/uziiuzair.png",
+		},
+	},
+	{
+		name: "better-auth-nitro-ui",
+		url: "https://github.com/rohanskalkat/better-auth-nitro-ui",
+		description:
+			"在 iOS、Android 和 macOS 的 NitroUI 应用中运行 Better Auth 的服务端和客户端插件，支持安全存储 Cookie、浏览器 OAuth 会话、深层链接和重新获取会话。",
+		author: {
+			name: "rohanskalkat",
+			github: "rohanskalkat",
+			avatar: "https://github.com/rohanskalkat.png",
+		},
+	},
+	{
+		name: "better-auth-rebac",
+		url: "https://github.com/JonasLaux/better-auth-rebac",
+		description:
+			"为单个资源提供类型安全的基于关系的授权，将直接角色和团队角色存储在同一张 PostgreSQL 表中。",
+		author: {
+			name: "Jonas Laux",
+			github: "JonasLaux",
+			avatar: "https://github.com/JonasLaux.png",
+		},
+	},
+	{
+		name: "internetdata-better-auth",
+		url: "https://github.com/internetdata/sdk-nodejs-better-auth",
+		description:
+			"通过 InternetData API 查询每次注册的来源地址，在创建用户前对匹配规则的地址（国家、网络、VPN、代理、Tor 或托管地址）返回 403 并拒绝注册。API 响应缓慢或不可用时放行。",
+		author: {
+			name: "InternetData",
+			github: "internetdata",
+			avatar: "https://github.com/internetdata.png",
+		},
+	},
+	{
+		name: "@rolebook/better-auth",
+		url: "https://github.com/rolebook-authz/rolebook/tree/main/packages/better-auth",
+		description:
+			"为 Better Auth 应用提供授权功能，支持基于角色和属性的权限、资源共享及邀请，数据存储在您自己的数据库中。",
+		author: {
+			name: "Rolebook",
+			github: "rolebook-authz",
+			avatar: "https://github.com/rolebook-authz.png",
+		},
+	},
+	{
+		name: "better-nudge",
+		url: "https://github.com/Benoitded/better-nudge",
+		description:
+			"用代码编写提醒邮件序列，默认试运行，支持一键退订、邮件偏好设置以及在管理界面中预览并正式启用。",
+		author: {
+			name: "Benoitded",
+			github: "Benoitded",
+			avatar: "https://github.com/Benoitded.png",
+		},
+	},
+	{
+		name: "@studid/better-auth-studid",
+		url: "https://github.com/andrwagn/better-auth-studid",
+		description:
+			"通过高校账户登录。用户使用自己的高校账户登录（支持 SAML、eduGAIN 和数千所院校），用户记录中会包含所属院校、角色（学生、职员、教师）以及稳定的匿名 ID。",
+		author: {
+			name: "Studid",
+			github: "andrwagn",
+			avatar: "https://github.com/andrwagn.png",
 		},
 	},
 ];

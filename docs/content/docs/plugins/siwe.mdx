@@ -158,7 +158,7 @@ SIWE 插件接受以下配置选项：
 * **emailDomainName**：钱包派生地址使用的自定义电子邮件域名。如果省略，插件会使用 `{walletAddress}@siwe.placeholder.invalid`
 * **anonymous**：是否允许无需电子邮件的匿名登录。默认为 `true`
 * **getNonce**：为每次登录尝试生成全局唯一 nonce 的函数。你必须实现此函数，使其返回一个经过加密安全处理的 ERC-4361 nonce：由 8-250 个字母数字字符组成。必须返回 `Promise<string>`
-* **verifyMessage**：验证 SIWE 消息签名的函数。此函数只需针对所提供的地址执行签名恢复（例如 viem 的 `verifyMessage`），并返回 `Promise<boolean>`——插件会在创建会话之前独立验证消息的 nonce、domain、address、Chain ID 和时间限制
+* **verifyMessage**：针对给定地址，根据签名中的链 ID 验证 SIWE 消息签名的函数，例如使用 viem 的 `publicClient.verifyMessage`，它也支持智能合约钱包。必须返回 `Promise<boolean>`。插件会在创建会话前独立验证消息的 nonce、域名、地址、链 ID 和有效时间范围
 * **ensLookup**：用于查询以太坊地址的 ENS 名称和头像的可选函数
 
 ### 客户端配置
@@ -197,8 +197,13 @@ SIWE 插件新增了一个 `walletAddress` 表，用于存储用户钱包关联�
 import { betterAuth } from "better-auth";
 import { siwe } from "better-auth/plugins";
 import { generateRandomString } from "better-auth/crypto";
-import { verifyMessage, createPublicClient, http } from "viem";
+import { createPublicClient, http } from "viem";
 import { mainnet } from "viem/chains";
+
+const publicClient = createPublicClient({
+  chain: mainnet,
+  transport: http(),
+});
 
 export const auth = betterAuth({
   database: {
@@ -213,15 +218,15 @@ export const auth = betterAuth({
         // 生成加密安全的随机 nonce
         return generateRandomString(32, "a-z", "A-Z", "0-9");
       },
-      verifyMessage: async ({ message, signature, address }) => {
+      verifyMessage: async ({ message, signature, address, chainId }) => {
+        // Smart contract wallet signatures are checked on the client's chain
+        if (chainId !== mainnet.id) return false;
         try {
-          // 使用 viem 库验证签名（推荐）
-          const isValid = await verifyMessage({
+          return await publicClient.verifyMessage({
             address: address as `0x${string}`,
             message,
             signature: signature as `0x${string}`,
           });
-          return isValid;
         } catch (error) {
           console.error("SIWE 验证失败:", error);
           return false;
@@ -229,18 +234,14 @@ export const auth = betterAuth({
       },
       ensLookup: async ({ walletAddress }) => {
         try {
-          // 可选：使用 viem 查询 ENS 名称和头像
-          const client = createPublicClient({
-            chain: mainnet,
-            transport: http(),
-          });
-
-          const ensName = await client.getEnsName({
+          // Optional: lookup ENS name and avatar using viem
+          // You can use viem's ENS utilities here
+          const ensName = await publicClient.getEnsName({
             address: walletAddress as `0x${string}`,
           });
 
           const ensAvatar = ensName
-            ? await client.getEnsAvatar({
+            ? await publicClient.getEnsAvatar({
                 name: ensName,
               })
             : null;

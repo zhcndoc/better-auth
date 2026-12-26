@@ -8,7 +8,7 @@ description: 了解数据库适配器、迁移、使用 Redis 的二级存储、
 
 Better Auth 连接数据库以存储数据。数据库将用于存储用户、会话等数据。插件也可以定义自己的数据库表以存储数据。
 
-你可以通过在数据库选项中传入支持的数据库实例，将数据库连接传递给 Better Auth。你可以在 [其他关系型数据库](/docs/adapters/other-relational-databases) 文档中了解更多支持的数据库适配器。
+你可以通过在数据库选项中传入支持的数据库实例，将数据库连接传递给 Better Auth。你可以在 [其他关系型数据库](/docs/adapters/other-relational-databases) 文档中了解更多支持的数据库适配器。有关社区维护的数据库适配器，请参阅[社区适配器](/docs/adapters/community-adapters)。
 
 <Callout type="info">
   Better Auth 也可以在没有任何数据库的情况下工作。更多详情请参见 [无状态会话管理](/docs/concepts/session-management#无状态会话管理)。
@@ -140,6 +140,16 @@ export const auth = betterAuth({
 	},
 });
 ```
+
+<span id="transactions" />
+
+## 事务
+
+事务将多次写入组合为一次原子操作，因此这些写入要么全部保存，要么全部不保存。启用事务后，Better Auth 会通过事务保持相关数据的一致性，例如在同时创建用户及其账户时。
+
+不同数据库适配器的支持情况和默认设置各不相同。有关如何启用事务，请参阅所用适配器的文档。
+
+<span id="secondary-storage" />
 
 ## 二级存储
 

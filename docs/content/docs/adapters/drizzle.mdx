@@ -116,6 +116,23 @@ export const testsRelations = relations(tests, ({ one }) => ({
 
 不要为同一个外键同时保留单数和复数别名（例如同时使用 `user` 和 `users`）。Drizzle 会将它们视为不同的关联，因而无法推断联接应该使用哪一个反向关联。
 
+<span id="transactions" />
+
+## 事务
+
+默认情况下，[事务](/docs/concepts/database#transactions)处于关闭状态。确认数据库和驱动程序支持交互式事务后，将 `transaction` 设为 `true`：
+
+```ts title="auth.ts"
+export const auth = betterAuth({
+  database: drizzleAdapter(db, {
+    provider: "pg",
+    transaction: true, // [!code highlight]
+  }),
+});
+```
+
+Cloudflare D1 不支持交互式事务，因此使用它时请保持此选项关闭。
+
 ## 修改表名
 
 Drizzle 适配器期望你定义的模式与表名一致。例如，如果 Drizzle 模式将 `user` 表映射为 `users`，你需要手动传入模式并映射到 user 表。
@@ -196,6 +213,12 @@ export const auth = betterAuth({
 CLI 生成的 schema 会使用 Drizzle 的日期模式存储日期，例如 PostgreSQL 和 MySQL 上的 `timestamp()`，以及 SQLite 上的 `integer({ mode: "timestamp_ms" })`。字符串类型的日期列也可用：`timestamp({ mode: "string" })`、MySQL 的 `datetime({ mode: "string" })`，以及 SQLite 的 `text()`。
 
 对于字符串列，Better Auth 会以 UTC 写入日期：ISO 8601 格式（`2026-01-16T16:50:54.888Z`），MySQL 上则为 `2026-01-16 16:50:54.888`。读取不含时区的值时会将其视为 UTC。在 PostgreSQL 上，`timestamp({ mode: "string", withTimezone: true })` 存储绝对时间点，读取时返回的值带有偏移量，因此不受上述规则影响。
+
+<span id="string-filters" />
+
+## 字符串筛选
+
+`contains`、`starts_with` 和 `ends_with` 分别匹配字段的子串、前缀或后缀。匹配时按字面值处理输入内容，包括 `_`、`%` 和 `\`。
 
 ## 使用复数表名
 

@@ -487,14 +487,14 @@ jwt({
 #### RSA256
 
 * **可选属性**：`modulusLength`
-  * 需要一个数字
-  * 默认值：`2048`
+  * 要求数值至少为 `2048`
+  * 默认值：`3072`
 
 #### PS256
 
 * **可选属性**：`modulusLength`
-  * 需要一个数字
-  * 默认值：`2048`
+  * 要求数值至少为 `2048`
+  * 默认值：`3072`
 
 #### ECDH-ES
 
@@ -588,14 +588,16 @@ jwt({
       // 覆盖默认的数据库查询
       return await yourCustomStorage.getAllKeys()
     },
-    createJwk: async (ctx, webKey) => {
-      // 自定义实现，创建新密钥
-      // 覆盖默认数据库插入
-      return await yourCustomStorage.createKey(webKey)
+    createJwk: async (data, ctx) => {
+      // Custom implementation to create a new key
+      // This overrides the default database insert
+      return await yourCustomStorage.createKey(data)
     }
   }
 })
 ```
+
+插件会立即使用 `createJwk` 返回的密钥进行签名。`createJwk` 和 `getJwks` 返回的 `privateKey` 必须与最初传给 `createJwk` 的格式相同。
 
 验证器在同一进程中读取密钥时，`getJwks` 会通过 `ctx.request` 和 `ctx.headers` 收到正在验证的请求。这适用于 introspection、revocation、end-session 和 `requireMcpAuth`。`oauthProviderResourceClient(auth)` 不会将其请求传给 `getJwks`，因此此处的 `ctx` 只会在 `ctx.context` 中携带 auth 上下文。
 

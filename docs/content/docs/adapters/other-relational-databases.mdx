@@ -8,6 +8,12 @@ description: 将 Better Auth 与其他关系型数据库集成。
 
 任何 Kysely 支持的方言均可用于 Better Auth，包括通过 <Link href="/docs/concepts/cli">CLI</Link> 生成和迁移数据库模式的功能。
 
+<span id="string-filters" />
+
+## 字符串筛选
+
+`contains`、`starts_with` 和 `ends_with` 分别匹配字段的子串、前缀或后缀。匹配时按字面值处理输入内容，包括 `_`、`%` 和 `\`。在 SQL Server 上，`[` 也按字面值匹配。
+
 ## 核心方言
 
 * [MySQL](/docs/adapters/mysql)

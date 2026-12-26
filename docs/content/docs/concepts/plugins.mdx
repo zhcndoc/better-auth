@@ -162,7 +162,8 @@ const myPlugin = () => {
 * 任何修改数据的函数都应使用 `POST` 方法。
 * 任何获取数据的函数都应使用 `GET` 方法。
 * 确保使用 `createAuthEndpoint` 函数创建 API 端点。
-* 确保路径具有唯一性，以避免与其他插件发生冲突。如果使用常见路径，请将插件名称作为路径前缀。（使用 `/my-plugin/hello-world`，而不是 `/hello-world`。）
+* 为每个端点指定唯一的键，例如 `getHelloWorld`。如果两个插件使用相同的键，后加载的插件会替换先前的端点。如果替换导致端点处理的 HTTP 路由发生变化，Better Auth 会记录警告。
+* 键不同的端点不能同时使用相同的路径和 HTTP 方法。否则 Better Auth 会记录错误。请为常用路径加上插件名称作为前缀，例如 `/my-plugin/hello-world`。
 
 ### 模式
 

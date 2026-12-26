@@ -124,6 +124,7 @@ await auth.api.adminLinkClientResource({
 | `idTokenExpiresIn`        | `36000`（10 小时）  | ID 令牌                                  |
 | `refreshTokenExpiresIn`   | `2592000`（30 天）  | 刷新令牌                                 |
 | `codeExpiresIn`           | `600`（10 分钟）    | 授权码                                   |
+| `signedQueryExpiresIn` | `codeExpiresIn` | 发送到您的页面的签名查询 |
 | `assertionMaxLifetime`    | `300`（5 分钟）     | `private_key_jwt` 客户端断言             |
 
 每次刷新都会重新计算刷新令牌有效期：替换后的令牌会获得新的 `refreshTokenExpiresIn` 时长。因此，定期刷新令牌的客户端可以无限期保留授权许可。若要结束授权许可，请[撤销](#revocation)刷新令牌。删除用户的[授权同意](/docs/plugins/oauth-provider/sign-in-flow#manage-consents)不会撤销已签发的令牌。

@@ -5,142 +5,167 @@ title: Encore 集成
 description: 将 Better Auth 与 Encore 集成。
 ---
 
-Better Auth 可以与您的 [Encore](https://encore.dev) 应用程序集成（一个具有自动化基础设施和可观测性的开源 TypeScript 框架）。
+[Encore Cloud SDK v2](https://encore.dev/docs/quick-start) 可与您选择的 API 框架配合使用。本指南使用 [Express 5](/docs/integrations/express) 在 `/api/auth/*` 下处理 Better Auth 请求，并在 `/profile` 返回已登录用户的个人资料。
 
-在开始之前，请确保您已配置 Better Auth 实例。如果您还没有配置，请查看[安装](/docs/installation)。
+<span id="getting-started" />
 
 ### 开始使用
 
-安装 Encore CLI 并创建一个新的应用程序。这将使用所需结构搭建一个 TypeScript 项目：
+安装 [Encore CLI](https://encore.dev/docs/installation) 和 Node.js 22.18 或更高版本。若从零开始，请创建一个使用 ES 模块的 TypeScript 项目。
 
-```bash title="终端"
-brew install encoredev/tap/encore # 如果您尚未安装 Encore
-encore app create my-app --example=ts/hello-world
-cd my-app
-npm install better-auth
+```bash title="Terminal"
+mkdir encore-auth && cd encore-auth
+npm init -y
+npm pkg set type=module
+npm install better-auth express@5
+npm install -D @types/express@5 @types/node
 ```
 
-### 挂载处理器
+如果项目已将 Better Auth 与 Express 配合使用，请在项目根目录从这一步开始。保留现有的认证实例、数据库和中间件。如果已有 `encore.app.json` 文件，请跳过 `encore app init`。
 
-要处理身份验证请求，请使用 Encore 的 `api.raw()` 在一个全捕获端点上挂载 Better Auth：
-
-```ts title="auth/handler.ts"
-import { api } from "encore.dev/api";
-import { toNodeHandler } from "better-auth/node";
-import { auth } from "./auth"; // 您的 Better Auth 实例
-
-export const authHandler = api.raw(
-  { expose: true, path: "/api/auth/*path", method: "*" },
-  toNodeHandler(auth)
-);
+```bash title="Terminal"
+npm install @encore.dev/sdk
+encore app init
 ```
 
-<Callout>
-  Encore 的 `api.raw()` 提供 Node.js 请求/响应类型。我们使用 `toNodeHandler` 从 `better-auth/node` 桥接这些到 Better Auth 的 Web API 处理器。
-</Callout>
+<span id="configure-better-auth" />
 
-### CORS
+### 配置 Better Auth
 
-如果您的网站运行在不同源上，需要在 `encore.app` 文件中配置 CORS 以允许携带凭证（cookies）发送请求：
+对于新项目，请在项目根目录创建 `auth.ts`。此本地示例使用 [Node.js SQLite](/docs/adapters/sqlite) 和邮箱密码认证。如果已有认证实例，请将其本地 `baseURL` 设为下方的网关 URL，并保留其他选项。
 
-```json title="encore.app"
+```ts title="auth.ts"
+import { DatabaseSync } from "node:sqlite";
+import { betterAuth } from "better-auth";
+
+export const auth = betterAuth({
+  baseURL: "http://api.localhost:4000",
+  database: new DatabaseSync("auth.sqlite"),
+  emailAndPassword: { enabled: true },
+});
+```
+
+仅在使用新的 SQLite 示例时，生成本地密钥并[创建表](/docs/installation#create-database-tables)。稍后请在同一 shell 中运行 `encore run`，以便继承该密钥。请勿将密钥和数据库文件纳入版本控制。
+
+```bash title="Terminal"
+export BETTER_AUTH_SECRET="$(openssl rand -base64 32)"
+printf 'auth.sqlite*\n' >> .gitignore
+npx auth@latest migrate
+```
+
+<span id="route-requests-through-encore" />
+
+### 通过 Encore 路由请求
+
+将这些文件放在 `encore.app.json` 所在的目录下。网关名为 `api`，因此默认的本地 URL 为 `http://api.localhost:4000`。如果已有网关和服务，请使用现有网关的名称，将这两条路由合并到服务的 `expose` 列表中。
+
+```json title="encore.gateway.json"
 {
-  "id": "your-app",
-  "global_cors": {
-    "allow_origins_with_credentials": ["http://localhost:3000"]
+  "name": "api"
+}
+```
+
+```json title="encore.service.json"
+{
+  "name": "accounts",
+  "lang": "typescript",
+  "entry": "server.ts",
+  "api": {
+    "specs": [{ "name": "accounts", "type": "http", "prefix": "/" }],
+    "expose": [
+      { "gateway": "api", "path": "/api/auth/{*rest}" },
+      { "gateway": "api", "path": "/profile" }
+    ]
   }
 }
 ```
 
-### 受信任的源
+<span id="mount-the-handler-and-protect-a-route" />
 
-当请求来自不同的源时，默认情况下会被阻止。请将受信任的源添加到您的 Better Auth 配置中：
+### 挂载处理器并保护路由
 
-```ts title="auth/auth.ts"
-export const auth = betterAuth({
-  trustedOrigins: ["http://localhost:3000", "https://your-app.com"],
-  // ... 其余配置
+网关将两条路径的请求都转发到 Express。Better Auth 处理 `/api/auth` 下的注册、登录等请求。个人资料路由会在返回用户数据前将请求头（包括会话 Cookie）传给 `auth.api.getSession()`。
+
+```ts title="server.ts"
+import { run } from "@encore.dev/sdk";
+import { fromNodeHeaders, toNodeHandler } from "better-auth/node";
+import express from "express";
+import { auth } from "./auth.ts";
+
+const app = express();
+
+app.all("/api/auth/*splat", toNodeHandler(auth));
+app.use(express.json());
+
+app.get("/profile", async (req, res) => {
+  const session = await auth.api.getSession({
+    headers: fromNodeHeaders(req.headers),
+  });
+
+  if (!session?.user) {
+    res.sendStatus(401);
+    return;
+  }
+
+  res.json({ id: session.user.id, email: session.user.email });
 });
+
+await run(app);
 ```
 
-### 本地开发
+<Callout type="warn">
+  请在 `express.json()` 之前挂载 `toNodeHandler(auth)`，以便 Better Auth 读取请求体。如果已挂载处理器，请保留其位置，并将 `app.listen(...)` 替换为 `await run(app)`。
+</Callout>
 
-使用 Encore CLI 启动您的应用程序。请确保 Docker 正在运行，因为 Encore 使用它来管理本地基础设施：
+<span id="test-locally" />
 
-```bash title="终端"
+### 在本地测试
+
+在项目根目录启动服务。
+
+```bash title="Terminal"
 encore run
 ```
 
-<Callout type="tip">
-  在本地仪表板打开 `localhost:9400`，以查看所有请求的跟踪信息，包括身份验证处理器执行和会话验证。这对于调试身份验证问题很有用。
-</Callout>
+在另一个终端中检查认证处理器是否响应，并确认没有会话时 `/profile` 返回 `401`。
 
-### 保护端点
-
-Encore 有一个内置的身份验证处理器模式用于保护端点。创建一个验证 Better Auth 会话的身份验证处理器：
-
-```ts title="auth/gateway.ts"
-import { APIError, Gateway, Header } from "encore.dev/api";
-import { authHandler } from "encore.dev/auth";
-import { auth } from "./auth";
-
-interface AuthParams {
-  authorization: Header<"Authorization">;
-  cookie: Header<"Cookie">;
-}
-
-interface AuthData {
-  userID: string;
-  email: string;
-  name: string;
-}
-
-const handler = authHandler(async (params: AuthParams): Promise<AuthData> => {
-  const headers = new Headers();
-  if (params.authorization) {
-    headers.set("Authorization", params.authorization);
-  }
-  if (params.cookie) {
-    headers.set("Cookie", params.cookie);
-  }
-
-  // 从请求中获取会话
-  const session = await auth.api.getSession({ headers });
-
-  // 如果未找到用户则抛出错误
-  if (!session?.user) {
-    throw APIError.unauthenticated("invalid session");
-  }
-
-  return {
-    userID: session.user.id,
-    email: session.user.email,
-    name: session.user.name,
-  };
-});
-
-export const gateway = new Gateway({ authHandler: handler });
+```bash title="Terminal"
+curl -i http://api.localhost:4000/api/auth/ok
+curl -i http://api.localhost:4000/profile
 ```
 
-然后使用 `auth: true` 保护任何端点：
+对于新建的 SQLite 示例，请创建一个测试账户，并在下一个请求中发送它的会话 Cookie。您应收到 `200` 以及用户的 ID 和邮箱。
 
-```ts
-import { api } from "encore.dev/api";
-import { getAuthData } from "~encore/auth";
-
-export const getProfile = api(
-  { expose: true, auth: true, method: "GET", path: "/profile" },
-  async () => {
-    const authData = getAuthData()!;
-    return { id: authData.userID, email: authData.email };
-  }
-);
+```bash title="Terminal"
+cookies=$(mktemp)
+curl -fsS -o /dev/null -c "$cookies" http://api.localhost:4000/api/auth/sign-up/email \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"Sam","email":"sam@example.com","password":"local-demo-only-42"}'
+curl -i -b "$cookies" http://api.localhost:4000/profile
+rm -f "$cookies"
 ```
 
-<Callout type="tip">
-  如果您希望在 Encore 端点中直接管理会话 cookie，请查看 Encore 的 [类型化 Cookie 支持](https://encore.dev/docs/ts/primitives/cookies)。
-</Callout>
+<span id="connect-a-frontend" />
 
-### 了解更多
+### 连接前端
 
-有关包括数据库设置和部署的完整指南，请参阅 [Better Auth 与 Encore 教程](https://encore.dev/blog/betterauth-tutorial)。
+如果前端运行在另一个源，请将完整的源地址添加到 `betterAuth()` 的 `trustedOrigins` 中，并在网关的 [CORS 策略](https://encore.dev/docs/ts/primitives/gateways#configuring-cors)中允许携带凭据。例如，同一主机上使用 3000 端口的前端需要使用 `trustedOrigins: ["http://api.localhost:3000"]` 和以下本地网关配置。
+
+```json title="encore.gateway.json"
+{
+  "name": "api",
+  "cors": {
+    "local": {
+      "allow_origins_with_credentials": ["http://api.localhost:3000"]
+    }
+  }
+}
+```
+
+将 Better Auth 客户端的 `baseURL` 指向 `http://api.localhost:4000`。在前端请求 `/profile` 时使用 `credentials: "include"`，以便浏览器发送会话 Cookie。如果前端和 API 位于不同站点，请参阅 [Cookie](/docs/concepts/cookies)。
+
+<span id="deployment" />
+
+### 部署
+
+部署到您自己的 [AWS 账户](https://encore.dev/docs/platform/deploy/aws)或 [Google Cloud 项目](https://encore.dev/docs/platform/deploy/gcp)之前，请使用持久化数据库，并为每个环境配置固定的 `BETTER_AUTH_SECRET`。根据部署的域名更新服务端和客户端的基础 URL、可信源以及网关 CORS 策略。您可以保留现有数据库，或参阅 [Encore 的 PostgreSQL 教程](https://encore.dev/blog/betterauth-tutorial)。

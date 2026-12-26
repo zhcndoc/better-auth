@@ -149,6 +149,29 @@ OAuth Provider 插件会将 Better Auth 服务器转换为授权服务器，支�
 
 在登录页中按常规流程为用户登录。会话创建后，插件会继续处理授权请求。在授权同意页中调用 `authClient.oauth2.consent`。在这两个页面中，认证客户端都会将浏览器引导至下一步，因此页面无需编写重定向代码。页面实现方式请参阅[登录与授权同意界面](/docs/plugins/oauth-provider/sign-in-flow)。
 
+<span id="error-page" />
+
+## 错误页面
+
+当授权端点无法信任客户端或其 `redirect_uri` 时，会直接向用户显示错误，不会重定向到客户端。Better Auth 会将这些错误发送到 `onAPIError.errorURL`，默认使用位于 `/api/auth/error` 的内置页面。
+
+设置 `NODE_ENV=production` 后，除非设置了 `onAPIError.customizeDefaultErrorPage`，否则内置页面会重定向到应用根路径，并在查询字符串中携带错误。要在自己的页面上显示这些错误，请设置 `errorURL`：
+
+```ts title="auth.ts"
+import { betterAuth } from "better-auth";
+
+export const auth = betterAuth({
+  onAPIError: {
+    errorURL: "/auth/error", // [!code highlight]
+  },
+  plugins: [
+    // ...
+  ],
+});
+```
+
+您的页面会通过查询字符串收到 `error` 和 `error_description`。请将它们渲染为纯文本，因为任何人都可以自行指定这些值并生成指向该页面的链接。
+
 ## Run your first flow
 
 请按以下流程端到端试用提供者。此流程会为一个 API `https://api.example.com` 签发访问令牌。请先实现登录页和授权同意页，因为第 3 步会重定向到这两个页面。

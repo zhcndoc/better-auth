@@ -9,7 +9,7 @@ description: 构建 authorize 端点用于重定向的登录、授权同意和�
 
 ## How the redirect works
 
-为了防止用户在各页面间跳转时有人更改 authorize 参数，每次重定向都会以签名查询的形式携带原始参数。页面会通过 `oauth_query` 将其传回，Better Auth 验证后才会继续流程。查询被修改或过期时会以 `invalid_signature` 错误失败。例如，更改了 `redirect_uri` 的查询会失败。签名涵盖所有 authorize 参数（包括自定义参数），并会在 `codeExpiresIn` 后过期（默认 10 分钟）。
+为防止有人在用户跳转页面时更改授权参数，每次重定向都会以签名查询的形式携带原始参数。页面会通过 `oauth_query` 将其传回，Better Auth 验证后才会继续流程。查询被修改或已过期时，会返回 `invalid_signature` 错误。例如，使用不同 `redirect_uri` 的查询会失败。签名涵盖所有授权参数，包括自定义参数，在 `signedQueryExpiresIn` 后过期，默认值为 `codeExpiresIn`（10 分钟）。
 
 只有页面 URL 包含已签名的 OAuth 查询时，`oauthProviderClient` 插件才会向 GET 和 DELETE 之外的请求添加 `oauth_query`。插件处理 JSON 对象和表单编码的请求体，其他请求体（例如 `FormData`）按原样发送。如果以其他方式调用端点，或发送其他类型的请求体，请自行发送已签名的查询。页面自身的参数可以放在同一个 URL 中，请勿将其放入 `oauth_query`。
 

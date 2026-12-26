@@ -384,6 +384,8 @@ export const authClient = createAuthClient({
 * `/passkey/verify-authentication` - Passkey 登录，记录为 `"passkey"`
 * `/magic-link/verify` - 魔法链接登录，记录为 `"magic-link"`
 * `/sign-in/email-otp` - 电子邮件 OTP 登录，记录为 `"email-otp"`
+* `/sign-in/username` - 使用用户名登录，记录为 `"username"`
+* `/sign-in/phone-number` - 使用电话号码登录，记录为 `"phone-number"`
 
 ## 跨域支持
 
@@ -492,7 +494,7 @@ export const auth = betterAuth({
 
 ```ts
 import { createAuthClient } from "better-auth/react"
-import { expoClient } from "@better-auth/expo"
+import { expoClient } from "@better-auth/expo/client"
 import { lastLoginMethodClient } from "@better-auth/expo/plugins" // [!code highlight]
 import * as SecureStore from "expo-secure-store"
 
@@ -505,7 +507,7 @@ export const authClient = createAuthClient({
     }),
     lastLoginMethodClient({
       storagePrefix: "myapp",
-      storage: SecureStorage,
+      storage: SecureStore,
     })
   ]
 })

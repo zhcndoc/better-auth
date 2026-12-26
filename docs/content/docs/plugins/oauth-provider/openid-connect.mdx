@@ -46,7 +46,7 @@ oauthProvider({
 
 `scopes_supported` 中的每个值也必须包含在 `scopes` 中，否则插件启动会失败。`claims_supported` 会取代默认列表（`sub`、`iss`、`aud`、`exp`、`iat`、`sid`、`scope`、`azp`，以及配置了 `profile` 和 `email` scope 时对应的声明），因此仍要保留的默认项也必须重新列出。请列出自定义声明函数添加的所有声明，以便客户端知晓。客户端只能通过 `claims.userinfo` 请求此列表中的名称。
 
-`token_endpoint_auth_methods_supported` 会替换两份发现文档中推导出的列表，请列出希望客户端发现的所有认证方式。未设置时，只有在 `allowUnauthenticatedClientRegistration` 为 `true` 或某个扩展提供客户端发现时，列表中才会出现 `none`。如果提供者保留注册保护，同时接受你自行创建的公有客户端，默认列表会省略 `none`，而遵循 [RFC 8414](https://datatracker.ietf.org/doc/html/rfc8414#section-2) 的客户端会据此认为提供者不支持公有客户端。请加入 `none` 以表明支持。列表中的每种方式都必须得到服务器支持，包括配套插件通过 `extendOAuthProvider` 添加的方式。列表为空或有重复项时，插件启动会失败。出现不支持的方式时，构建发现元数据会抛出错误。此选项仅控制发现文档公开的内容。令牌端点接受的客户端、`/oauth2/register` 的访问权限，以及令牌核查和撤销的认证方式列表均保持原有行为。
+`token_endpoint_auth_methods_supported` 会替换两份发现文档中推导出的列表，因此请列出希望客户端看到的所有方法。未设置时，只有当 `allowUnauthenticatedClientRegistration` 为 `true` 或某个扩展提供客户端发现功能时，列表中才会出现 `none`。如果提供者对注册实施访问控制，同时接受您自行创建的公共客户端，默认情况下列表里就会缺少 `none`，遵循 [RFC 8414](https://datatracker.ietf.org/doc/html/rfc8414#section-2) 的客户端会据此认定不支持公共客户端。请显式加入 `none` 来声明支持。列出的每个方法都必须受服务器支持，包括配套插件通过 `extendOAuthProvider` 添加的方法。列表不能为空，方法也不能重复，否则插件启动时会失败。如果包含不支持的方法，构建发现元数据时会抛出错误。该选项只改变发现文档公布的内容，不会改变令牌端点接受哪些客户端，不会开放 `/oauth2/register`，也不会改变内省方法列表。只有此列表包含 `none` 时，撤销方法列表才会包含该方法。
 
 ## ID token claims
 

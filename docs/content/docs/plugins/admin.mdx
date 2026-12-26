@@ -126,7 +126,7 @@ npx auth@latest create-admin --email admin@example.com --name "Admin" --role adm
      */
     searchField?: "email" | "name" = "name"
     /**
-     * 搜索要使用的操作符。可以是 `contains`、`starts_with` 或 `ends_with`。 
+     * The operator to use for the search. Can be `contains`, `starts_with` or `ends_with`. Matches the value as written. 
      */
     searchOperator?: "contains" | "starts_with" | "ends_with" = "contains"
     /**
@@ -163,7 +163,7 @@ npx auth@latest create-admin --email admin@example.com --name "Admin" --role adm
 
 #### 查询过滤
 
-`listUsers` 支持多种过滤操作符，包括 `eq`、`contains`、`starts_with` 和 `ends_with`。
+`listUsers` 函数支持 `eq`、`contains`、`starts_with` 和 `ends_with` 等筛选运算符。`contains`、`starts_with` 和 `ends_with` 会按字面值匹配搜索或筛选条件。
 
 #### 分页
 

@@ -239,6 +239,10 @@ ID 令牌有效期，单位为秒。默认值为 `36000`。
 
 授权码有效期，单位为秒。默认值为 `600`。
 
+`signedQueryExpiresIn` <span className="opacity-70">`number`</span>
+
+发送到登录页和授权同意页的[签名查询](/docs/plugins/oauth-provider/sign-in-flow#how-the-redirect-works)的有效期，以秒为单位。默认为 `codeExpiresIn`。
+
 `scopeExpirations` <span className="opacity-70">`Record<scope, number | string | Date>`</span>
 
 按 scope 缩短访问令牌有效期。采用最早的过期时间。
@@ -371,7 +375,7 @@ token 端点根据授权许可处理缺少客户端凭据的请求：
 [RFC 6749 §5.2](https://datatracker.ietf.org/doc/html/rfc6749#section-5.2) 将“未提供客户端身份验证信息”列在 `invalid_client` 下。上述 `invalid_request` 响应与该规定不同。
 
 | 错误                     | 状态 | 返回条件                                                                                                                                |
-| ------------------------ | ---- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| ------------------------ | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `invalid_request`        | 400  | 缺少必需请求字段，或字段格式错误。                                                                                                      |
 | `invalid_client`         | 400  | 客户端身份验证失败，或客户端使用的方式与其注册的 `token_endpoint_auth_method` 不同。                                                    |
 | `invalid_client` | 401 | `client_secret_basic` 身份验证失败，或 `private_key_jwt` 断言未通过验证。响应携带 `WWW-Authenticate: Basic realm="oauth"`。 |
@@ -420,23 +424,27 @@ oauthProvider({
 
 ```ts title="custom-oauth-extension.ts"
 import type { BetterAuthPlugin } from "better-auth";
+import type { OAuthProviderExtension } from "@better-auth/oauth-provider";
 import { extendOAuthProvider } from "@better-auth/oauth-provider";
 
-export const customOAuthExtension = () =>
-  ({
+export const customOAuthExtension = () => {
+  const extension = {
+    grants: {
+      "urn:example:params:oauth:grant-type:custom": async ({ provider }) => {
+        const { client } = await provider.authenticateClient();
+        return provider.issueTokens({ client, scopes: ["openid"] });
+      },
+    },
+    metadata: () => ({ custom_grant_supported: true }),
+  } satisfies OAuthProviderExtension;
+
+  return {
     id: "custom-oauth-extension",
     init(ctx) {
-      extendOAuthProvider(ctx, {
-        grants: {
-          "urn:example:params:oauth:grant-type:custom": async ({ provider }) => {
-            const { client } = await provider.authenticateClient();
-            return provider.issueTokens({ client, scopes: ["openid"] });
-          },
-        },
-        metadata: () => ({ custom_grant_supported: true }),
-      });
+      extendOAuthProvider(ctx, extension);
     },
-  }) satisfies BetterAuthPlugin;
+  } satisfies BetterAuthPlugin;
+};
 ```
 
 * 不同扩展中的 `grants` 和 `clientAuthentication` 不能重叠。授权许可类型、身份验证方式或断言类型重复时，启动会失败。两者都会在发现文档中公开。
